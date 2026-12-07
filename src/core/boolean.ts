@@ -34,7 +34,10 @@ export const BOOLEAN_TITLES: Record<BooleanOp, string> = {
 const dense = new Uint16Array(CHUNK_VOLUME);
 
 /** Every voxel of a volume: x, y, z and colour. */
-function forEachVoxel(v: VoxelVolume, visit: (x: number, y: number, z: number, c: number) => void) {
+export function forEachVoxel(
+  v: VoxelVolume,
+  visit: (x: number, y: number, z: number, c: number) => void,
+) {
   for (const [key, chunk] of v.chunks()) {
     chunk.decodeInto(dense);
     const ox = keyX(key) * CHUNK_SIZE;

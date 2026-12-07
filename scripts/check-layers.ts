@@ -15,6 +15,7 @@ type Layer =
   | 'input'
   | 'app'
   | 'ui'
+  | 'cli'
   | 'entry';
 
 /** Which layers each layer may import (besides itself). */
@@ -29,6 +30,9 @@ const ALLOWED_LAYERS: Record<Layer, readonly Layer[]> = {
   input: ['core'],
   app: ['core', 'kernels', 'formats', 'io', 'workers', 'render', 'input'],
   ui: ['app', 'core'],
+  // The command line: the document side of the editor, and only the app modules that need no
+  // browser (programs, export, mesh import). Files and the console come from scripts/vox.ts.
+  cli: ['core', 'kernels', 'formats', 'io', 'app'],
   entry: ['kernels', 'core', 'formats', 'io', 'workers', 'render', 'input', 'app', 'ui'],
 };
 
@@ -43,6 +47,7 @@ const ALLOWED_PACKAGES: Record<Layer, readonly string[]> = {
   input: [],
   app: [],
   ui: ['svelte'],
+  cli: [],
   entry: ['svelte'],
 };
 

@@ -21,6 +21,7 @@ src/
   input/     Pointer Events, gestures, keyboard → tool events
   ui/        Svelte components
   app/       puts everything together: creates the document, renderer and input; gives the UI its state
+  cli/       the command line (docs/cli.md): steps, programs, CPU pictures over .vox files
   main.ts    entry point: creates the app and mounts the UI
 ```
 
@@ -38,6 +39,7 @@ ui ──► app ──► core ──► kernels
 ```
 
 - `core` imports nothing but `kernels`.
+- `cli` takes `core`, `kernels`, `formats`, `io` and only those `app` modules that need no browser; nothing from Node: files come through an interface (docs/cli.md).
 - `formats` imports nothing: its files are MIT and get copied into other programs one by one (`src/formats/LICENSE`). What it needs from the editor (colour packing, PBR terms) is described inside it.
 - `ui` takes types and pure functions from `core` (colour conversion, for example), and everything live from `app`.
 - `app` knows nothing about `ui`: it hands state to the panels as stores with the Svelte store contract (`subscribe`) without importing Svelte.

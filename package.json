@@ -29,6 +29,7 @@
     "size": "node scripts/check-bundle-size.ts",
     "test:coverage": "vitest run --coverage",
     "shot": "node scripts/shot.ts",
+    "vox": "node scripts/vox.ts",
     "bench:mesher": "node scripts/bench-mesher.ts",
     "fixtures:vox": "node scripts/make-vox-fixtures.ts",
     "samples:vox": "node scripts/make-vox-samples.ts",

@@ -12,6 +12,7 @@ A voxel model editor that runs in the browser — on a desktop, a tablet or a ph
 - **Animation:** model frames and position keys, smooth motion, onion skin.
 - **Render:** path tracing with materials, sky, HDR panoramas, fog and depth of field; a render window over editing; frames up to 8192 px, turntables and animations as GIF or video, isometric sprite sheets.
 - **Programs:** build shapes from JavaScript or from a node graph, with live parameters.
+- **Command line:** `pnpm vox` makes, edits, renders and exports `.vox` files without a browser, made for scripts and AI agents that model by themselves.
 - **Files:** lossless `.vox`, tabs, autosave, version history, recovery of damaged files; export to glTF / GLB, OBJ, PLY and STL; voxelize glTF / OBJ / STL; pictures and PNG slices in and out.
 - **Input:** mouse, touchpad, finger and pen as equals; MagicaVoxel, Blockbench and Blender key layouts, every key remappable; a command palette, a radial menu, light and dark themes.
 
@@ -44,6 +45,7 @@ For a production build, `pnpm build` writes a static site to `dist/` (with the u
 | `pnpm size` | the bundle size against its budget |
 | `pnpm bench:mesher` | the meshing benchmark in Node |
 | `pnpm fixtures:vox`, `pnpm samples:vox` | the `.vox` test corpus, and files for checking by hand in MagicaVoxel |
+| `pnpm vox help` | the command line: make, edit, render and export `.vox` files without a browser ([docs/cli.md](docs/cli.md)) |
 
 ## License
 - The editor is licensed under the [GNU AGPL-3.0-or-later](LICENSE) (full text in [COPYING](COPYING)). You may use, change and share it; if you run a modified version as a website or a service, you must publish your changes.

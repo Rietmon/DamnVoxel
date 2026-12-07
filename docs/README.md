@@ -9,6 +9,7 @@ How DamnVoxel is built and why. For how to use the editor, see the [user guide](
 | [rendering.md](rendering.md) | the viewport, meshing, voxel picking, camera, path tracing, saving frames | you touch rendering or performance |
 | [formats.md](formats.md) | `.vox` and full compatibility with it, mesh export, voxelization, pictures, the planned `.dvox` format | you touch import, export or saving |
 | [programs.md](programs.md) | programmable shapes: the engine, the API, nodes | you touch programs or nodes |
+| [cli.md](cli.md) | the command line: commands, world cells, the CPU picture, the layer | you script models or touch `src/cli` |
 | [ui-design.md](ui-design.md) | the interface layout on desktop and phone, the context bar, menus, behaviour | you change any part of the interface |
 | [stack.md](stack.md) | technologies, key decisions, performance budgets, rejected options | you add a dependency or pick a tool |
 | [benchmarks.md](benchmarks.md) | how to measure the budgets and the latest results | you check speed or change meshing or rendering |

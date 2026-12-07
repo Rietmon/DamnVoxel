@@ -20,6 +20,9 @@
 ### Programs
 - Shapes from JavaScript or from a node graph, with live parameters, stored inside `.vox`.
 
+### Command line
+- `pnpm vox`: new files, edit steps as JSON (shapes, mirror, fills, objects, booleans, palette), programs, scene info, text slices, PNG views drawn without a GPU, mesh export and voxelizing, for scripts and AI agents.
+
 ### Files
 - Lossless `.vox` reading and writing, tabs, autosave, version history, recovery of damaged files.
 - Export to glTF / GLB, OBJ, PLY and STL; voxelizing glTF / OBJ / STL; pictures, height maps and slice sheets to voxels; PNG slices out.
