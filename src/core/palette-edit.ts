@@ -210,6 +210,12 @@ function fromOklab([L, A, B]: [number, number, number], a: number): number {
   );
 }
 
+/** How different two colours look, 0 (the same) to about 100 (black and white). */
+export function colorDifference(a: number, b: number): number {
+  const [p, q] = [toOklab(a), toOklab(b)];
+  return 100 * Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]);
+}
+
 /** Colour between two at `t` (0…1), blended in OKLab; alpha blends linearly. */
 export function blendColor(from: number, to: number, t: number): number {
   const a = toOklab(from);

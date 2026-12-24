@@ -14,9 +14,52 @@ export interface MeshPart {
   positions: Float32Array;
   /** One normal per quad. */
   normals: Float32Array;
+  /** A smooth surface: a normal per corner, 4 per quad. */
+  cornerNormals?: Float32Array;
   /** Palette id per quad. */
   colors: Uint8Array;
   count: number;
+}
+
+/** The normal of corner `c` (0…3) of quad `q`, component `k`. */
+const normalOf = (p: MeshPart, q: number, c: number, k: number) =>
+  p.cornerNormals ? p.cornerNormals[(q * 4 + c) * 3 + k]! : p.normals[q * 3 + k]!;
+
+/** A node of a glTF scene; turns are quaternions x, y, z, w. */
+export interface GltfNode {
+  name: string;
+  translation?: readonly number[];
+  rotation?: readonly number[];
+  scale?: readonly number[];
+  /** Index of its mesh. */
+  mesh?: number;
+  children: GltfNode[];
+}
+
+export interface GltfChannel {
+  node: GltfNode;
+  path: 'translation' | 'rotation' | 'scale';
+  /** Seconds, growing. */
+  times: number[];
+  /** 3 or 4 numbers per time. */
+  values: number[];
+  /** Hold each value until the next one instead of going to it evenly. */
+  step: boolean;
+}
+
+export interface GltfScene {
+  meshes: MeshPart[];
+  nodes: GltfNode[];
+  animations: { name: string; channels: GltfChannel[] }[];
+}
+
+/** Parts that stand where their vertices are: a node each, no tree. */
+export function flatScene(parts: readonly MeshPart[]): GltfScene {
+  return {
+    meshes: [...parts],
+    nodes: parts.map((p, mesh) => ({ name: p.name, mesh, children: [] })),
+    animations: [],
+  };
 }
 
 /** What the writers need of the palette. */
@@ -74,13 +117,6 @@ export function writeObj(
     if (mode === 'texture') body.push('usemtl palette');
     for (let q = 0; q < part.count; q++) {
       const id = part.colors[q]!;
-      const n = [0, 1, 2].map((k) => num(part.normals[q * 3 + k]!)).join(' ');
-      let vn = normalIndex.get(n);
-      if (vn === undefined) {
-        vn = normalIndex.size + 1;
-        normalIndex.set(n, vn);
-        head.push(`vn ${n}`);
-      }
       let vt = 0;
       if (mode === 'texture') {
         vt = uvIndex.get(id) ?? 0;
@@ -93,6 +129,13 @@ export function writeObj(
       const rgb = colors.rgba(id);
       const refs: string[] = [];
       for (let c = 0; c < 4; c++) {
+        const n = [0, 1, 2].map((k) => num(normalOf(part, q, c, k))).join(' ');
+        let vn = normalIndex.get(n);
+        if (vn === undefined) {
+          vn = normalIndex.size + 1;
+          normalIndex.set(n, vn);
+          head.push(`vn ${n}`);
+        }
         const o = (q * 4 + c) * 3;
         const p = `${num(part.positions[o]!)} ${num(part.positions[o + 1]!)} ${num(part.positions[o + 2]!)}`;
         // With vertex colours a corner is its position and its colour.
@@ -179,30 +222,40 @@ export function writePly(parts: readonly MeshPart[], colors: ExportColors): Uint
   return out;
 }
 
-/** Binary STL: two triangles per quad, no colour. */
-export function writeStl(parts: readonly MeshPart[]): Uint8Array {
-  const quads = parts.reduce((s, p) => s + p.count, 0);
-  const out = new Uint8Array(84 + quads * 2 * 50);
+/** The quads of a part as two triangles each: x, y, z of three corners per triangle. */
+export function trianglesOf(part: MeshPart): Float32Array {
+  const out = new Float32Array(part.count * 18);
+  for (let q = 0; q < part.count; q++)
+    [0, 1, 2, 0, 2, 3].forEach((c, i) => {
+      const o = (q * 4 + c) * 3;
+      out.set(part.positions.subarray(o, o + 3), q * 18 + i * 3);
+    });
+  return out;
+}
+
+/** Binary STL from triangles (x, y, z of three corners each, counter-clockwise), no colour. */
+export function writeStl(parts: readonly Float32Array[]): Uint8Array {
+  const count = parts.reduce((s, p) => s + p.length / 9, 0);
+  const out = new Uint8Array(84 + count * 50);
   const title = new TextEncoder().encode('DamnVoxel');
   out.set(title.subarray(0, 80));
   const view = new DataView(out.buffer);
-  view.setUint32(80, quads * 2, true);
+  view.setUint32(80, count, true);
   let p = 84;
-  for (const part of parts)
-    for (let q = 0; q < part.count; q++)
-      for (const tri of [
-        [0, 1, 2],
-        [0, 2, 3],
-      ]) {
-        for (let k = 0; k < 3; k++) view.setFloat32(p + k * 4, part.normals[q * 3 + k]!, true);
-        p += 12;
-        for (const c of tri)
-          for (let k = 0; k < 3; k++) {
-            view.setFloat32(p, part.positions[(q * 4 + c) * 3 + k]!, true);
-            p += 4;
-          }
-        p += 2;
-      }
+  for (const t of parts)
+    for (let i = 0; i < t.length; i += 9) {
+      const u = [0, 1, 2].map((k) => t[i + 3 + k]! - t[i + k]!);
+      const v = [0, 1, 2].map((k) => t[i + 6 + k]! - t[i + k]!);
+      const n = [
+        u[1]! * v[2]! - u[2]! * v[1]!,
+        u[2]! * v[0]! - u[0]! * v[2]!,
+        u[0]! * v[1]! - u[1]! * v[0]!,
+      ];
+      const len = Math.hypot(n[0]!, n[1]!, n[2]!) || 1;
+      for (let k = 0; k < 3; k++) view.setFloat32(p + k * 4, n[k]! / len, true);
+      for (let k = 0; k < 9; k++) view.setFloat32(p + 12 + k * 4, t[i + k]!, true);
+      p += 50;
+    }
   return out;
 }
 
@@ -232,12 +285,13 @@ function base64(bytes: Uint8Array): string {
 }
 
 /**
- * glTF 2.0: a node and a mesh per part, a primitive per material within it. Vertex colours go
+ * glTF 2.0: the tree of nodes, a primitive per material in each mesh, and the animations.
+ * Meshes several nodes point at are written once. Vertex colours go
  * to COLOR_0 (linear); the palette mode samples the 256 × 1 strip without filtering.
  * `binary` gives a .glb, otherwise a .gltf with the data inside as base64.
  */
 export function writeGltf(
-  parts: readonly MeshPart[],
+  scene: GltfScene,
   colors: ExportColors,
   mode: ColorMode,
   binary: boolean,
@@ -263,13 +317,18 @@ export function writeGltf(
     length += data.length;
     return bufferViews.length - 1;
   };
-  const accessor = (data: Float32Array | Uint32Array, type: string, extra: object = {}): number => {
-    const size = { SCALAR: 1, VEC2: 2, VEC3: 3 }[type]!;
+  const accessor = (
+    data: Float32Array | Uint32Array,
+    type: string,
+    extra: object = {},
+    vertex = true,
+  ): number => {
+    const size = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4 }[type]!;
     const float = data instanceof Float32Array;
     accessors.push({
       bufferView: view(
         new Uint8Array(data.buffer, data.byteOffset, data.byteLength),
-        float ? 34962 : 34963,
+        vertex ? (float ? 34962 : 34963) : undefined,
       ),
       componentType: float ? 5126 : 5125,
       count: data.length / size,
@@ -321,8 +380,7 @@ export function writeGltf(
   };
 
   const meshes: object[] = [];
-  const nodes: object[] = [];
-  for (const part of parts) {
+  for (const part of scene.meshes) {
     const groups = new Map<number, number[]>();
     for (let q = 0; q < part.count; q++) {
       const m = materialOf(part.colors[q]!);
@@ -350,7 +408,7 @@ export function writeGltf(
             pos[v * 3 + a] = x;
             if (x < min[a]!) min[a] = x;
             if (x > max[a]!) max[a] = x;
-            nor[v * 3 + a] = part.normals[q * 3 + a]!;
+            nor[v * 3 + a] = normalOf(part, q, c, a);
             if (col) col[v * 3 + a] = rgb[a]!;
           }
           if (uv) {
@@ -369,19 +427,71 @@ export function writeGltf(
       primitives.push({ attributes, indices: accessor(idx, 'SCALAR'), material });
     }
     meshes.push({ name: part.name, primitives });
-    nodes.push({ name: part.name, mesh: meshes.length - 1 });
   }
+
+  const nodes: object[] = [];
+  const nodeIndex = new Map<GltfNode, number>();
+  const addNode = (n: GltfNode): number => {
+    const index = nodes.length;
+    nodeIndex.set(n, index);
+    const out: Record<string, unknown> = { name: n.name };
+    nodes.push(out);
+    if (n.translation?.some((v) => v !== 0)) out.translation = n.translation;
+    if (n.rotation && n.rotation[3] !== 1) out.rotation = n.rotation;
+    if (n.scale?.some((v) => v !== 1)) out.scale = n.scale;
+    if (n.mesh !== undefined) out.mesh = n.mesh;
+    if (n.children.length > 0) out.children = n.children.map(addNode);
+    return index;
+  };
+  const roots = scene.nodes.map(addNode);
+
+  const animations = scene.animations.map(({ name, channels }) => {
+    const samplers: object[] = [];
+    // Nodes mostly change at the same moments: the times are written once.
+    const inputs = new Map<string, number>();
+    const input = (times: number[]): number => {
+      const key = times.join();
+      let i = inputs.get(key);
+      if (i === undefined) {
+        const data = new Float32Array(times);
+        i = accessor(data, 'SCALAR', { min: [data[0]], max: [data[data.length - 1]] }, false);
+        inputs.set(key, i);
+      }
+      return i;
+    };
+    return {
+      name,
+      channels: channels.map((c) => {
+        samplers.push({
+          input: input(c.times),
+          interpolation: c.step ? 'STEP' : 'LINEAR',
+          output: accessor(
+            new Float32Array(c.values),
+            c.path === 'rotation' ? 'VEC4' : 'VEC3',
+            {},
+            false,
+          ),
+        });
+        return {
+          sampler: samplers.length - 1,
+          target: { node: nodeIndex.get(c.node)!, path: c.path },
+        };
+      }),
+      samplers,
+    };
+  });
 
   const json: Record<string, unknown> = {
     asset: { version: '2.0', generator: 'DamnVoxel' },
     scene: 0,
-    scenes: [{ nodes: nodes.map((_, i) => i) }],
+    scenes: [{ nodes: roots }],
     nodes,
     meshes,
     materials,
     accessors,
     bufferViews,
   };
+  if (animations.length > 0) json.animations = animations;
   if (mode === 'texture') {
     const png = palettePng(colors);
     json.samplers = [{ magFilter: 9728, minFilter: 9728, wrapS: 33071, wrapT: 33071 }];

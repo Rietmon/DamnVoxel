@@ -20,16 +20,21 @@
     gltf: { title: 'glTF', tip: 'glTF as text, data inside' },
     obj: { title: 'OBJ', tip: 'OBJ + MTL + PNG palette, as in MagicaVoxel' },
     ply: { title: 'PLY', tip: 'Color in vertices: MeshLab, scans, point clouds' },
-    stl: { title: 'STL', tip: 'For 3D printing: shape only' },
+    stl: { title: 'STL', tip: 'For 3D printing: shape only, a closed mesh' },
+    '3mf': { title: '3MF', tip: 'For 3D printing in color: a closed part per color, ready for its filament' },
+    level: { title: 'Level', tip: 'A GLB per model and a map of where they stand, with an importer for Godot 4' },
   };
   const PIVOTS = [
     { id: 'bottom', title: 'Bottom', tip: 'The origin is the middle of the bottom: the model stands on the floor' },
     { id: 'center', title: 'Center', tip: 'The middle of the model box' },
+    { id: 'own', title: 'Pivot', tip: 'The pivot of the object, set in Scene → Arrange; for several objects, the scene origin' },
     { id: 'world', title: 'As in the scene', tip: 'The scene origin' },
   ] as const;
 
   const colorKind = $derived(formatColors($s.format));
-  const isGltf = $derived($s.format === 'glb' || $s.format === 'gltf');
+  const isGltf = $derived($s.format === 'glb' || $s.format === 'gltf' || $s.format === 'level');
+  const isPrint = $derived($s.format === '3mf');
+  const extension = $derived($s.format === 'level' ? 'zip' : $s.format);
   const example = $derived(
     fileBase(
       $s.separate && !/\{object\}|\{n\}/.test($s.names) ? `${$s.names}-{n}` : $s.names,
@@ -66,9 +71,24 @@
               <button type="button" role="radio" aria-checked={$s.colors === 'texture'} class:on={$s.colors === 'texture'} onclick={() => set({ colors: 'texture' })}>Palette texture</button>
             </span>
           {:else}
-            <span class="note">{colorKind === 'vertex' ? 'in vertices' : 'no color'}</span>
+            <span class="note">{colorKind === 'vertex' ? 'in vertices' : colorKind === 'parts' ? 'a part per color' : 'no color'}</span>
           {/if}
         </div>
+        {#if isPrint}
+          <label class="row">
+            <span>At most colors</span>
+            <span class="num"><NumberField label="At most this many colors; 0: all" tip="Similar colors go together until this many are left: the number of filaments. 0 — all of them" value={$s.colorLimit} min={0} max={255} reset={0} onChange={(v) => set({ colorLimit: v })} /></span>
+          </label>
+        {:else}
+          <div class="row">
+            <span>Surface</span>
+            <span class="seg" role="radiogroup" aria-label="Surface">
+              <button type="button" role="radio" aria-checked={!$s.smooth} class:on={!$s.smooth} data-tip="Voxel faces, merged where they have one color" onclick={() => set({ smooth: false })}>Cubes</button>
+              <button type="button" role="radio" aria-checked={$s.smooth} class:on={$s.smooth} data-tip="Steps become slopes, edges round off; more faces" onclick={() => set({ smooth: true })}>Smooth</button>
+            </span>
+          </div>
+        {/if}
+        {#if !isPrint}
         <div class="row">
           <span>Origin</span>
           <span class="seg" role="radiogroup" aria-label="Origin">
@@ -77,10 +97,13 @@
             {/each}
           </span>
         </div>
+        {/if}
         <div class="row">
           <span>Up axis</span>
           {#if isGltf}
             <span class="note">Y — glTF requires it</span>
+          {:else if isPrint}
+            <span class="note">Z — the plate is the floor</span>
           {:else}
             <span class="seg" role="radiogroup" aria-label="Up axis">
               <button type="button" role="radio" aria-checked={$s.axes === 'y-up'} class:on={$s.axes === 'y-up'} data-tip="Engines, Blender importing with Y up" onclick={() => set({ axes: 'y-up' })}>Y</button>
@@ -89,22 +112,28 @@
           {/if}
         </div>
         <label class="row">
-          <span>Voxel size</span>
+          <span>{isPrint ? 'Voxel size, mm' : 'Voxel size'}</span>
           <span class="num"><NumberField label="Voxel size in file units" value={$s.scale} min={0.001} max={1000} step={0.1} decimals={3} reset={1} onChange={(v) => set({ scale: v })} /></span>
         </label>
         <label class="check"><input type="checkbox" checked={$s.selectedOnly} onchange={(e) => set({ selectedOnly: e.currentTarget.checked })} />Selected only</label>
+        {#if $s.format !== 'level'}
         <label class="check"><input type="checkbox" checked={$s.separate} onchange={(e) => set({ separate: e.currentTarget.checked })} />One file per object</label>
+        {/if}
         <label class="row">
           <span>File name</span>
           <input class="text" type="text" value={$s.names} spellcheck="false" oninput={(e) => set({ names: e.currentTarget.value })} />
         </label>
         <p class="hint">
-          <code>{'{doc}'}</code> — document, <code>{'{object}'}</code> — object, <code>{'{n}'}</code> — number. For example: <b>{example}.{$s.format}</b>
-          {#if $s.separate || ($s.format === 'obj' && $s.colors === 'texture')} — the files come as one ZIP{/if}
+          <code>{'{doc}'}</code> — document, <code>{'{object}'}</code> — object, <code>{'{n}'}</code> — number. For example: <b>{example}.{extension}</b>
+          {#if $s.format !== 'level' && $s.separate || ($s.format === 'obj' && $s.colors === 'texture')} — the files come as one ZIP{/if}
         </p>
       </div>
       <footer>
-        <span class="hint">Visible objects as in the scene; faces of one color are merged, no inner faces.</span>
+        <span class="hint">
+          {#if isGltf}Groups, pivots, linked copies and animations go into the file.
+          {:else if isPrint}Visible objects as one model, colors as its parts.
+          {:else}Visible objects as they stand now.{/if}
+        </span>
         <button type="button" class="btn go" onclick={() => void editor.files.exportMesh()}>Export</button>
       </footer>
     </div>

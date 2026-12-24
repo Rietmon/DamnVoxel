@@ -1,6 +1,13 @@
 import { MESH_CHUNK, paddedIndex } from '../kernels/mesher';
+import {
+  SMOOTH_PAD,
+  SMOOTH_VOLUME,
+  smoothBlock,
+  smoothNormals,
+  smoothOffsets,
+} from '../kernels/smooth';
 import { keyX, keyY, keyZ } from './coords';
-import { buildPadded, createPaddedBuffer } from './padded';
+import { buildPadded, buildSmooth, createPaddedBuffer } from './padded';
 import type { VoxelVolume } from './volume';
 
 /**
@@ -17,6 +24,8 @@ export interface QuadMesh {
   /** Palette id per quad. */
   colors: Uint8Array;
   count: number;
+  /** A smooth surface: normals of the corners, 4 per quad. */
+  normals?: Float32Array;
 }
 
 const N = MESH_CHUNK;
@@ -114,5 +123,42 @@ export function meshForExport(volume: VoxelVolume): QuadMesh {
     faces: faces.subarray(0, count),
     colors: colors.subarray(0, count),
     count,
+  };
+}
+
+const SMOOTH_SIZE = N + SMOOTH_PAD * 2;
+
+/** The smooth surface of a volume: a quad per visible voxel face, corners relaxed and shared. */
+export function smoothMeshForExport(volume: VoxelVolume): QuadMesh {
+  const positions: number[] = [];
+  const normals: number[] = [];
+  const faces: number[] = [];
+  const colors: number[] = [];
+  const cells = new Uint16Array(SMOOTH_VOLUME);
+  for (const key of volume.chunkKeys()) {
+    if (!buildSmooth(volume, keyX(key), keyY(key), keyZ(key), cells)) continue;
+    const origin = [keyX(key) * N, keyY(key) * N, keyZ(key) * N];
+    smoothBlock(cells, (face, color, corners) => {
+      for (const i of corners) {
+        const at = [
+          i % SMOOTH_SIZE,
+          Math.floor(i / SMOOTH_SIZE) % SMOOTH_SIZE,
+          Math.floor(i / (SMOOTH_SIZE * SMOOTH_SIZE)),
+        ];
+        for (let a = 0; a < 3; a++) {
+          positions.push(origin[a]! + at[a]! - SMOOTH_PAD + smoothOffsets[i * 3 + a]!);
+          normals.push(smoothNormals[i * 3 + a]!);
+        }
+      }
+      faces.push(face);
+      colors.push(color);
+    });
+  }
+  return {
+    positions: new Float32Array(positions),
+    normals: new Float32Array(normals),
+    faces: new Uint8Array(faces),
+    colors: new Uint8Array(colors),
+    count: faces.length,
   };
 }

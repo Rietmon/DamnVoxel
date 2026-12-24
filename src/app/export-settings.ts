@@ -5,9 +5,13 @@ import type { ColorMode } from '../formats/mesh-formats';
  * needs to show them. Light on purpose: the window loads it, the writers load on export.
  */
 
-export type MeshFormat = 'glb' | 'gltf' | 'obj' | 'ply' | 'stl';
-/** Where the file's origin goes: the middle of the bounds, the middle of their bottom, or the world's. */
-export type ExportPivot = 'center' | 'bottom' | 'world';
+/** `level`: a GLB per model and a map of where they stand. */
+export type MeshFormat = 'glb' | 'gltf' | 'obj' | 'ply' | 'stl' | '3mf' | 'level';
+/**
+ * Where the file's origin goes: the middle of the bounds, the middle of their bottom, the
+ * object's own pivot, or the world's zero.
+ */
+export type ExportPivot = 'center' | 'bottom' | 'own' | 'world';
 export type ExportAxes = 'y-up' | 'z-up';
 
 export interface ExportSettings {
@@ -25,6 +29,10 @@ export interface ExportSettings {
   axes: ExportAxes;
   /** File names: {doc}, {object}, {n}. */
   names: string;
+  /** A relaxed surface instead of cubes. */
+  smooth: boolean;
+  /** 3MF: at most this many colours, 0 for all of them. */
+  colorLimit: number;
 }
 
 export const DEFAULT_EXPORT: ExportSettings = {
@@ -36,9 +44,19 @@ export const DEFAULT_EXPORT: ExportSettings = {
   scale: 1,
   axes: 'y-up',
   names: '{doc}',
+  smooth: false,
+  colorLimit: 0,
 };
 
-export const MESH_FORMATS: readonly MeshFormat[] = ['glb', 'gltf', 'obj', 'ply', 'stl'];
+export const MESH_FORMATS: readonly MeshFormat[] = [
+  'glb',
+  'gltf',
+  'obj',
+  'ply',
+  'stl',
+  '3mf',
+  'level',
+];
 
 export function vetExport(s: ExportSettings): ExportSettings {
   const d = DEFAULT_EXPORT;
@@ -47,16 +65,22 @@ export function vetExport(s: ExportSettings): ExportSettings {
     colors: s.colors === 'texture' ? 'texture' : 'vertex',
     selectedOnly: s.selectedOnly === true,
     separate: s.separate === true,
-    pivot: (['center', 'bottom', 'world'] as const).includes(s.pivot) ? s.pivot : d.pivot,
+    pivot: (['center', 'bottom', 'own', 'world'] as const).includes(s.pivot) ? s.pivot : d.pivot,
     scale: Number.isFinite(s.scale) && s.scale > 0 ? s.scale : d.scale,
     axes: s.axes === 'z-up' ? 'z-up' : 'y-up',
     names: typeof s.names === 'string' && s.names.trim() ? s.names : d.names,
+    smooth: s.smooth === true,
+    colorLimit:
+      Number.isInteger(s.colorLimit) && s.colorLimit >= 0 && s.colorLimit <= 255
+        ? s.colorLimit
+        : d.colorLimit,
   };
 }
 
 /** Which formats carry colour, and how. */
-export function formatColors(format: MeshFormat): 'choice' | 'vertex' | 'none' {
+export function formatColors(format: MeshFormat): 'choice' | 'vertex' | 'parts' | 'none' {
   if (format === 'stl') return 'none';
+  if (format === '3mf') return 'parts';
   return format === 'ply' ? 'vertex' : 'choice';
 }
 

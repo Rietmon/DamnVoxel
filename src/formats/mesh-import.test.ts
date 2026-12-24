@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
   type ExportColors,
+  flatScene,
   type MeshPart,
   type PbrTerms,
+  trianglesOf,
   writeGltf,
   writeStl,
 } from './mesh-formats';
@@ -66,7 +68,7 @@ describe('reading meshes', () => {
   });
 
   it('reads binary and text STL, Z up', () => {
-    const bin = readMesh([{ name: 'p.stl', bytes: writeStl([QUAD]) }]);
+    const bin = readMesh([{ name: 'p.stl', bytes: writeStl([trianglesOf(QUAD)]) }]);
     expect(bin.count).toBe(2);
     expect(bin.up).toBe('z');
     const ascii = [
@@ -85,13 +87,17 @@ describe('reading meshes', () => {
   });
 
   it('reads back our glTF: positions, vertex colours, an embedded palette texture', () => {
-    const glb = readMesh([{ name: 'a.glb', bytes: writeGltf([QUAD], COLORS, 'vertex', true) }]);
+    const glb = readMesh([
+      { name: 'a.glb', bytes: writeGltf(flatScene([QUAD]), COLORS, 'vertex', true) },
+    ]);
     expect(glb.count).toBe(2);
     expect([...glb.positions.subarray(0, 9)]).toEqual([0, 0, 0, 2, 0, 0, 2, 0, 2]);
     // Linear in the file, sRGB here again.
     expect(glb.colors![0]).toBeCloseTo(1, 3);
     expect(glb.colors![1]).toBeCloseTo(128 / 255, 2);
-    const gltf = readMesh([{ name: 'a.gltf', bytes: writeGltf([QUAD], COLORS, 'texture', false) }]);
+    const gltf = readMesh([
+      { name: 'a.gltf', bytes: writeGltf(flatScene([QUAD]), COLORS, 'texture', false) },
+    ]);
     const m = gltf.materialList[0]!;
     expect(m.image).toBe(0);
     expect(gltf.images[0]!.mime).toBe('image/png');

@@ -20,8 +20,12 @@ Commands
           [--columns n] [--no-grid]          picture of the scene for checking by eye
   slice <file.vox> [--object N] [--axis y] [--at n|n,m|all] [--json]
                                              layers of an object as text, one symbol per voxel
-  export <file.vox> <out.glb|gltf|obj|ply|stl> [--pivot bottom|center|world] [--scale 1]
-          [--axes y-up|z-up] [--separate]    mesh export of the visible objects
+  export <file.vox> <out.glb|gltf|obj|ply|stl|3mf|zip> [--pivot bottom|center|own|world]
+          [--scale 1] [--axes y-up|z-up] [--separate] [--smooth] [--colors 4]
+                                             mesh export of the visible objects: glb keeps groups
+                                             and animations, 3mf has a part per colour (--colors:
+                                             at most so many), zip is a level: a glb per model,
+                                             a placement map and an importer for Godot
   import <model.glb|gltf|obj|stl> <out.vox> [--size 64] [--hollow] [--up auto|y|z] [--force]
                                              voxelize a mesh into a new .vox
   help [ops | program | views | workflow]    more on a topic

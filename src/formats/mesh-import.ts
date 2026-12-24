@@ -452,7 +452,9 @@ function readGltf(bytes: Uint8Array, find: (n: string) => MeshFile | undefined):
     if (!node || seen.has(nodeIndex)) return;
     seen.add(nodeIndex);
     const world = multiply(parent, nodeMatrix(node));
-    const mesh = node.mesh !== undefined ? json.meshes?.[node.mesh] : undefined;
+    // Scaled to nothing: a frame of an animation that is not on now.
+    const gone = world.slice(0, 11).every((v) => v === 0);
+    const mesh = node.mesh !== undefined && !gone ? json.meshes?.[node.mesh] : undefined;
     for (const prim of mesh?.primitives ?? []) {
       const mode = prim.mode ?? 4;
       if (mode < 4) continue;

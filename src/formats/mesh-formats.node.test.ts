@@ -2,9 +2,11 @@ import { inflateSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
 import {
   type ExportColors,
+  flatScene,
   type MeshPart,
   type PbrTerms,
   palettePng,
+  trianglesOf,
   writeGltf,
   writeObj,
   writePly,
@@ -101,7 +103,7 @@ describe('mesh files', () => {
   });
 
   it('STL: two triangles per quad, with the normal', () => {
-    const stl = writeStl([PART]);
+    const stl = writeStl([trianglesOf(PART)]);
     const v = new DataView(stl.buffer);
     expect(v.getUint32(80, true)).toBe(4);
     expect(stl.length).toBe(84 + 4 * 50);
@@ -111,7 +113,7 @@ describe('mesh files', () => {
   });
 
   it('GLB: valid header, a primitive per material, emission with its strength', () => {
-    const glb = writeGltf([PART], COLORS, 'vertex', true);
+    const glb = writeGltf(flatScene([PART]), COLORS, 'vertex', true);
     const v = new DataView(glb.buffer);
     expect(v.getUint32(0, true)).toBe(0x46546c67);
     expect(v.getUint32(8, true)).toBe(glb.length);
@@ -134,7 +136,9 @@ describe('mesh files', () => {
   });
 
   it('glTF with the palette: texture, nearest sampling, data inside', () => {
-    const gltf = JSON.parse(new TextDecoder().decode(writeGltf([PART], COLORS, 'texture', false)));
+    const gltf = JSON.parse(
+      new TextDecoder().decode(writeGltf(flatScene([PART]), COLORS, 'texture', false)),
+    );
     expect(gltf.images[0].uri).toMatch(/^data:image\/png;base64,/);
     expect(gltf.buffers[0].uri).toMatch(/^data:application\/octet-stream;base64,/);
     expect(gltf.samplers[0].magFilter).toBe(9728);

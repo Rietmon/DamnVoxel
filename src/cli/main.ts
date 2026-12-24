@@ -7,6 +7,7 @@ import { isHidden, type VoxelObject } from '../core/scene';
 import { worldBounds } from '../core/scene-edit';
 import { readMesh } from '../formats/mesh-import';
 import { encodePng } from '../formats/png';
+import { zip } from '../formats/zip';
 import { infoJson, infoText, paletteList, slice, sliceText } from './describe';
 import { HELP, helpTopic } from './help';
 import { buildProgram, CliError, findObject, openDocument, saveDocument } from './model';
@@ -63,6 +64,7 @@ export function parseArgs(argv: readonly string[], flags: ReadonlySet<string>): 
 }
 
 const FLAGS = new Set([
+  'smooth',
   'json',
   'all',
   'force',
@@ -354,11 +356,15 @@ const COMMANDS: Record<string, (a: Args, io: CliIo) => void> = {
   export(a, io) {
     const doc = load(io, need(a, 0, 'the .vox file'), true);
     const out = need(a, 1, 'the file to write');
-    const ext = out.toLowerCase().split('.').pop() as MeshFormat;
-    if (!MESH_FORMATS.includes(ext)) throw new CliError(`Export writes ${MESH_FORMATS.join(', ')}`);
+    const given = out.toLowerCase().split('.').pop();
+    const ext = (given === 'zip' ? 'level' : given) as MeshFormat;
+    if (!MESH_FORMATS.includes(ext) || given === 'level')
+      throw new CliError(
+        `Export writes ${MESH_FORMATS.filter((f) => f !== 'level').join(', ')}, and a level as zip`,
+      );
     const pivot = opt(a, 'pivot') ?? 'bottom';
-    if (!['bottom', 'center', 'world'].includes(pivot))
-      throw new CliError('--pivot must be bottom, center or world');
+    if (!['bottom', 'center', 'own', 'world'].includes(pivot))
+      throw new CliError('--pivot must be bottom, center, own or world');
     const scale = Number(opt(a, 'scale') ?? 1);
     if (!(scale > 0)) throw new CliError('--scale must be above 0');
     const base = out.replace(/\.[^./\\]+$/, '');
@@ -372,9 +378,16 @@ const COMMANDS: Record<string, (a: Args, io: CliIo) => void> = {
       separate: a.options.has('separate'),
       axes: opt(a, 'axes') === 'z-up' ? 'z-up' : 'y-up',
       names: a.options.has('separate') ? `${name}-{object}` : name,
+      smooth: a.options.has('smooth'),
+      colorLimit: intOpt(a, 'colors', 0, 0, 255),
     };
     const objects = doc.scene.objects().filter((o) => !isHidden(o));
     const { files, quads } = exportMeshes(doc, objects, name, s);
+    if (ext === 'level') {
+      if (files.length > 0) io.write(out, zip(files));
+      io.out(`${quads} quads → ${out}: ${files.map((f) => f.name).join(', ')}`);
+      return;
+    }
     for (const f of files) io.write(dir + f.name, f.data);
     io.out(`${quads} quads → ${files.map((f) => dir + f.name).join(', ')}`);
   },
