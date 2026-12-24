@@ -2980,6 +2980,7 @@ export class Editor {
       ...this.onionGhosts(),
     ]);
     renderer.setSlice(this.slice.get());
+    renderer.setSmooth(this.view.get().smooth);
     renderer.updateMeshes(this.camera, SYNC_MESH_BUDGET_MS);
     const view = withViewColors(this.view.get(), this.scheme.get());
     this.buildOverlay(view);

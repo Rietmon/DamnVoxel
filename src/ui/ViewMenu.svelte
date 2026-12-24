@@ -53,6 +53,7 @@
     { key: 'edges', action: 'view.edges', title: 'Voxel edges' },
     { key: 'wireframe', action: 'view.wireframe', title: 'Wireframe' },
     { key: 'outline', action: 'view.outline', title: 'Silhouette outline' },
+    { key: 'smooth', action: 'view.smooth', title: 'Smooth surface' },
     { key: 'chunks', action: 'view.chunks', title: 'Chunk borders 32³' },
     { key: 'ao', action: 'view.ao', title: 'Corner shading' },
     { key: 'dimOthers', action: 'view.dimOthers', title: 'Dim the others' },

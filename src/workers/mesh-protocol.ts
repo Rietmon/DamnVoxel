@@ -2,7 +2,10 @@
 
 export interface MeshRequest {
   id: number;
-  /** Padded chunk (see kernels/mesher); transferred and sent back for reuse. */
+  /**
+   * Padded chunk for kernels/mesher or, by its larger size, for kernels/smooth; transferred and
+   * sent back for reuse.
+   */
   padded: Uint16Array;
 }
 

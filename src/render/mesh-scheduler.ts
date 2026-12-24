@@ -1,12 +1,20 @@
 import { keyX, keyY, keyZ } from '../core/coords';
-import { buildPadded, createPaddedBuffer } from '../core/padded';
+import { buildPadded, buildSmooth, createPaddedBuffer } from '../core/padded';
 import type { VoxelObject } from '../core/scene';
 import type { LocalClip } from '../core/slice';
 import { meshChunk, meshScratch } from '../kernels/mesher';
+import { meshSmooth, SMOOTH_VOLUME } from '../kernels/smooth';
 
 /** Where finished meshes go: the GPU store in the app, a fake in tests. */
 export interface MeshSink {
-  upload(object: VoxelObject, key: number, vertices: Uint32Array, quads: number): void;
+  /** `smooth`: packed by `meshSmooth`, not by the plain mesher. */
+  upload(
+    object: VoxelObject,
+    key: number,
+    vertices: Uint32Array,
+    quads: number,
+    smooth: boolean,
+  ): void;
   remove(object: VoxelObject, key: number): void;
   removeObject(object: VoxelObject): void;
 }
@@ -15,6 +23,7 @@ export interface MeshSink {
 export interface AsyncMesher {
   /** Jobs in flight that keep it busy without piling up stale work. */
   readonly capacity: number;
+  /** The size of the block says which mesher it is for. */
   mesh(padded: Uint16Array): Promise<{ vertices: Uint32Array; quads: number; padded: Uint16Array }>;
 }
 
@@ -36,7 +45,9 @@ export class MeshScheduler {
   private readonly urgent = new Map<VoxelObject, Set<number>>();
   private readonly waiting = new Map<VoxelObject, Set<number>>();
   private readonly spare: Uint16Array[] = [];
+  private readonly spareSmooth: Uint16Array[] = [];
   private readonly syncPadded = createPaddedBuffer();
+  private syncSmooth: Uint16Array | null = null;
   private inFlight = 0;
   private counter = 0;
   private disposed = false;
@@ -50,6 +61,9 @@ export class MeshScheduler {
 
   /** The view slice as each object sees it: hidden cells are meshed as empty. */
   clipFor: (object: VoxelObject) => LocalClip | null = () => null;
+
+  /** Objects shown with the smooth surface instead of cubes. */
+  smoothFor: (object: VoxelObject) => boolean = () => false;
 
   /** True while anything is waiting or being meshed. */
   get busy(): boolean {
@@ -151,23 +165,34 @@ export class MeshScheduler {
 
   private meshNow(object: VoxelObject, key: number): void {
     this.versions.get(object)?.delete(key);
-    const clip = this.clipFor(object);
-    if (!buildPadded(object.volume, keyX(key), keyY(key), keyZ(key), this.syncPadded, clip)) {
+    const smooth = this.smoothFor(object);
+    let block = this.syncPadded;
+    if (smooth) {
+      this.syncSmooth ??= new Uint16Array(SMOOTH_VOLUME);
+      block = this.syncSmooth;
+    }
+    if (!this.fill(object, key, block, smooth)) {
       this.sink.remove(object, key);
       return;
     }
     const out = meshScratch();
-    this.sink.upload(object, key, out, meshChunk(this.syncPadded, out));
+    const quads = smooth ? meshSmooth(block, out) : meshChunk(block, out);
+    this.sink.upload(object, key, out, quads, smooth);
+  }
+
+  private fill(object: VoxelObject, key: number, block: Uint16Array, smooth: boolean): boolean {
+    const build = smooth ? buildSmooth : buildPadded;
+    return build(object.volume, keyX(key), keyY(key), keyZ(key), block, this.clipFor(object));
   }
 
   private dispatch(object: VoxelObject, key: number): void {
     const version = this.versions.get(object)?.get(key);
     if (version === undefined) return;
-    const padded = this.spare.pop() ?? createPaddedBuffer();
-    if (
-      !buildPadded(object.volume, keyX(key), keyY(key), keyZ(key), padded, this.clipFor(object))
-    ) {
-      this.spare.push(padded);
+    const smooth = this.smoothFor(object);
+    const spare = smooth ? this.spareSmooth : this.spare;
+    const padded = spare.pop() ?? (smooth ? new Uint16Array(SMOOTH_VOLUME) : createPaddedBuffer());
+    if (!this.fill(object, key, padded, smooth)) {
+      spare.push(padded);
       this.versions.get(object)?.delete(key);
       this.sink.remove(object, key);
       return;
@@ -177,11 +202,11 @@ export class MeshScheduler {
       (result) => {
         this.inFlight--;
         if (this.disposed) return;
-        this.spare.push(result.padded);
+        spare.push(result.padded);
         const versions = this.versions.get(object);
         if (versions?.get(key) === version) {
           versions.delete(key);
-          this.sink.upload(object, key, result.vertices, result.quads);
+          this.sink.upload(object, key, result.vertices, result.quads, smooth);
         }
         this.onAsyncResult();
       },

@@ -143,6 +143,7 @@ export function editorActions(editor: Editor): Action[] {
     toggle('view.edges', 'Voxel edges', 'edges', ['Shift+KeyE']),
     toggle('view.wireframe', 'Wireframe', 'wireframe', ['Shift+KeyW']),
     toggle('view.outline', 'Silhouette outline', 'outline', ['Shift+KeyK']),
+    toggle('view.smooth', 'Smooth surface', 'smooth', ['Shift+KeyU']),
     toggle('view.onion', 'Onion skin (neighbor frames)', 'onion', ['Alt+KeyO']),
     toggle('view.dimOthers', 'Dim other objects', 'dimOthers', ['Shift+KeyD']),
     toggle('view.chunks', 'Chunk borders 32³', 'chunks', ['Shift+KeyC']),

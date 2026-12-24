@@ -1,4 +1,4 @@
-import { CHUNK_SIZE, keyX, keyY, keyZ } from '../core/coords';
+import { CHUNK_SIZE, chunkKey, keyX, keyY, keyZ } from '../core/coords';
 import type { Palette } from '../core/palette';
 import { isHidden, type Transform, type VoxelObject, worldTransform } from '../core/scene';
 import { clipKey, sliceClip, sliceKey, type WorldSlice } from '../core/slice';
@@ -50,6 +50,8 @@ export interface ViewSettings {
   bounds: boolean;
   /** Lines along silhouettes and creases, in the edge colour. */
   outline: boolean;
+  /** The surface relaxed (kernels/smooth): slopes instead of steps. Editing stays by voxels. */
+  smooth: boolean;
   /** Animation: the edited object's neighbouring key frames, faint and tinted. */
   onion: boolean;
   /** Viewport colours, #rrggbb; empty follows the theme (the app fills them in before drawing). */
@@ -81,6 +83,7 @@ export const DEFAULT_VIEW: ViewSettings = {
   axes: true,
   bounds: true,
   outline: false,
+  smooth: false,
   onion: true,
   background: '',
   gridColor: '',
@@ -196,6 +199,8 @@ export class Renderer {
     this.palette = new PaletteTexture(gl);
     this.meshes = new ChunkMeshStore(gl);
     this.scheduler = new MeshScheduler(this.meshes, asyncMesher, onMeshReady);
+    this.scheduler.smoothFor = (object) =>
+      this.smooth && (this.objects.has(object) || this.extras.includes(object));
     this.wake = onMeshReady;
     this.grid = new GridRenderer(gl);
     this.lines = new LineRenderer(gl);
@@ -210,7 +215,32 @@ export class Renderer {
 
   /** Marks chunk meshes stale. Urgent ones are rebuilt in this frame, in this thread. */
   invalidate(object: VoxelObject, keys: Iterable<number>, urgent: boolean): void {
-    if (this.objects.has(object)) this.scheduler.invalidate(object, keys, urgent);
+    if (!this.objects.has(object)) return;
+    this.scheduler.invalidate(object, keys, urgent);
+    if (!this.smooth) return;
+    // The smooth surface looks further than one voxel: the chunks around follow in the background.
+    const changed = new Set(keys);
+    const around = new Set<number>();
+    for (const key of changed)
+      for (let dz = -1; dz <= 1; dz++)
+        for (let dy = -1; dy <= 1; dy++)
+          for (let dx = -1; dx <= 1; dx++) {
+            const k = chunkKey(keyX(key) + dx, keyY(key) + dy, keyZ(key) + dz);
+            if (!changed.has(k) && object.volume.getChunk(k)) around.add(k);
+          }
+    this.scheduler.invalidate(object, around, false);
+  }
+
+  private smooth = false;
+
+  /** Shows the scene with its smooth surface, or as cubes. Tool previews stay cubes. */
+  setSmooth(on: boolean): void {
+    if (this.smooth === on) return;
+    this.smooth = on;
+    for (const object of this.objects)
+      this.scheduler.invalidate(object, object.volume.chunkKeys(), false);
+    for (const object of this.extras)
+      this.scheduler.invalidate(object, object.volume.chunkKeys(), true);
   }
 
   /** Follows the scene: meshes objects that appeared, frees objects that left. */
@@ -244,6 +274,7 @@ export class Renderer {
     ghosts: readonly { object: VoxelObject; mode: GhostMode | null }[],
   ): void {
     const next = new Set<VoxelObject>([...extras, ...ghosts.map((g) => g.object)]);
+    this.extras = [...extras];
     for (const old of this.managed) if (!next.has(old)) this.scheduler.forget(old);
     for (const object of next) {
       if (!this.managed.has(object)) {
@@ -254,7 +285,6 @@ export class Renderer {
       }
     }
     this.managed = next;
-    this.extras = [...extras];
     this.ghosts = [...ghosts];
   }
 
@@ -535,6 +565,7 @@ export class Renderer {
           continue;
         }
         gl.uniform3f(p.uniform('uChunkOrigin'), ox, oy, oz);
+        gl.uniform1i(p.uniform('uSmooth'), mesh.smooth ? 1 : 0);
         this.meshes.draw(mesh);
         stats.drawCalls++;
         stats.quads += mesh.quads;

@@ -14,6 +14,8 @@ uniform mat4 uViewProj;
 uniform mat4 uModel;
 uniform vec3 uChunkOrigin;
 uniform sampler2D uPalette;
+/** The chunk is packed by the smooth mesher (kernels/smooth), not by the plain one. */
+uniform bool uSmooth;
 /** Ghost faces are pushed out along their normal so they sit just over the real surface. */
 uniform float uInflate;
 
@@ -25,7 +27,34 @@ out vec2 vQuadUV;
 flat out uint vFace;
 flat out uint vFlip;
 
+vec3 paletteColor(uint id) {
+  vec3 srgb = texelFetch(uPalette, ivec2(int(id & 255u), int(id >> 8u)), 0).rgb;
+  return pow(srgb, vec3(2.2));
+}
+
+void smoothVertex() {
+  uvec3 p = uvec3(aVertex.x, aVertex.x >> 10u, aVertex.x >> 20u) & 1023u;
+  vec2 o = vec2(float((aVertex.y >> 16u) & 255u), float(aVertex.y >> 24u)) / 127.0 - 1.0;
+  vec3 n = vec3(o, 1.0 - abs(o.x) - abs(o.y));
+  if (n.z < 0.0) n.xy = (1.0 - abs(n.yx)) * vec2(n.x < 0.0 ? -1.0 : 1.0, n.y < 0.0 ? -1.0 : 1.0);
+  n = normalize(n);
+  vLocal = uChunkOrigin + vec3(p) / 30.0 - 0.5 + n * uInflate;
+  vNormal = normalize(mat3(uModel) * n);
+  vAO = 3.0;
+  int corner = gl_VertexID & 3;
+  vQuadUV = vec2(corner == 1 || corner == 2 ? 1.0 : 0.0, corner >= 2 ? 1.0 : 0.0);
+  // No axis of its own: grid lines follow the quads, each is one voxel face.
+  vFace = 6u;
+  vFlip = 0u;
+  vAlbedo = paletteColor(aVertex.y & 65535u);
+  gl_Position = uViewProj * uModel * vec4(vLocal, 1.0);
+}
+
 void main() {
+  if (uSmooth) {
+    smoothVertex();
+    return;
+  }
   uint w = aVertex.x;
   vec3 pos = vec3(float(w & 63u), float((w >> 6u) & 63u), float((w >> 12u) & 63u));
   uint face = (w >> 18u) & 7u;
@@ -41,9 +70,7 @@ void main() {
   vFace = face;
   vFlip = (w >> 25u) & 1u;
 
-  uint id = aVertex.y & 65535u;
-  vec3 srgb = texelFetch(uPalette, ivec2(int(id & 255u), int(id >> 8u)), 0).rgb;
-  vAlbedo = pow(srgb, vec3(2.2));
+  vAlbedo = paletteColor(aVertex.y & 65535u);
   gl_Position = uViewProj * uModel * vec4(vLocal, 1.0);
 }
 `;
@@ -110,7 +137,7 @@ void main() {
   if (uEdges) {
     // Voxel grid on the face: distance to the nearest integer along both face axes.
     uint axis = vFace >> 1u;
-    vec2 t = axis == 0u ? vLocal.yz : axis == 1u ? vLocal.zx : vLocal.xy;
+    vec2 t = axis == 3u ? vQuadUV : axis == 0u ? vLocal.yz : axis == 1u ? vLocal.zx : vLocal.xy;
     vec2 d = abs(t - round(t));
     vec2 fw = max(fwidth(t), vec2(1e-4));
     float e = max(line(d.x, fw.x), line(d.y, fw.y));

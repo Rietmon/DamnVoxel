@@ -133,19 +133,20 @@ export function smoothBlock(cells: Uint16Array, visit: SmoothFace): void {
   }
 
   // Normals: every face around a corner adds its own, by area. One shell of cells is enough.
+  const u = [0, 0, 0];
+  const v = [0, 0, 0];
   eachFace(cells, -1, CORE + 1, (face, _color, q) => {
-    const p = q.map((i, c) => {
-      const at = cornerSteps(face, c);
-      return [0, 1, 2].map((a) => at[a]! + offsets[i * 3 + a]!);
-    });
-    const u = [0, 1, 2].map((a) => p[2]![a]! - p[0]![a]!);
-    const v = [0, 1, 2].map((a) => p[3]![a]! - p[1]![a]!);
-    const n = [
-      u[1]! * v[2]! - u[2]! * v[1]!,
-      u[2]! * v[0]! - u[0]! * v[2]!,
-      u[0]! * v[1]! - u[1]! * v[0]!,
-    ];
-    for (const i of q) for (let a = 0; a < 3; a++) normals[i * 3 + a] = normals[i * 3 + a]! + n[a]!;
+    const at = CORNER_STEPS[face]!;
+    for (let a = 0; a < 3; a++) {
+      const o = (c: number) => at[c]![a]! + offsets[q[c]! * 3 + a]!;
+      u[a] = o(2) - o(0);
+      v[a] = o(3) - o(1);
+    }
+    for (let a = 0; a < 3; a++) {
+      const [b, c] = [(a + 1) % 3, (a + 2) % 3];
+      const n = u[b]! * v[c]! - u[c]! * v[b]!;
+      for (let k = 0; k < 4; k++) normals[q[k]! * 3 + a] = normals[q[k]! * 3 + a]! + n;
+    }
   });
   for (let k = 0; k < count; k++) {
     const j = active[k]! * 3;
@@ -171,11 +172,11 @@ function cornerSteps(face: number, c: number): [number, number, number] {
   out[(a + 2) % 3] = uv[c * 2 + 1]!;
   return out;
 }
-const CORNER_OFFSETS = Array.from({ length: 6 }, (_, face) =>
-  [0, 1, 2, 3].map((c) => {
-    const p = cornerSteps(face, c);
-    return p[0] * STRIDE[0] + p[1] * STRIDE[1] + p[2] * STRIDE[2];
-  }),
+const CORNER_STEPS = Array.from({ length: 6 }, (_, face) =>
+  [0, 1, 2, 3].map((c) => cornerSteps(face, c)),
+);
+const CORNER_OFFSETS = CORNER_STEPS.map((corners) =>
+  corners.map((p) => p[0] * STRIDE[0] + p[1] * STRIDE[1] + p[2] * STRIDE[2]),
 );
 
 function eachFace(cells: Uint16Array, from: number, to: number, visit: SmoothFace): void {

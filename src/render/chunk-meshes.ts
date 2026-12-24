@@ -11,6 +11,8 @@ export interface ChunkMesh {
   readonly vao: WebGLVertexArrayObject;
   vbo: PooledBuffer;
   quads: number;
+  /** Packed by `meshSmooth` (kernels/smooth). */
+  smooth: boolean;
 }
 
 /**
@@ -43,7 +45,13 @@ export class ChunkMeshStore {
   }
 
   /** Replaces the mesh of a chunk; zero quads removes it. `vertices` holds `quads` quads. */
-  upload(object: VoxelObject, key: number, vertices: Uint32Array, quads: number): void {
+  upload(
+    object: VoxelObject,
+    key: number,
+    vertices: Uint32Array,
+    quads: number,
+    smooth = false,
+  ): void {
     if (quads === 0) {
       this.remove(object, key);
       return;
@@ -65,6 +73,7 @@ export class ChunkMeshStore {
         vao,
         vbo,
         quads: 0,
+        smooth,
       };
       meshes.set(key, mesh);
       this.gpuBytes += vbo.capacity;
@@ -79,6 +88,7 @@ export class ChunkMeshStore {
     gl.bindBuffer(gl.ARRAY_BUFFER, mesh.vbo.buffer);
     gl.bufferSubData(gl.ARRAY_BUFFER, 0, vertices, 0, quads * QUAD_WORDS);
     mesh.quads = quads;
+    mesh.smooth = smooth;
   }
 
   remove(object: VoxelObject, key: number): void {
