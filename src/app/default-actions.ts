@@ -1,4 +1,4 @@
-import { BakeCommand } from '../core/animation';
+import { BakeCommand, deleteKeys } from '../core/animation';
 import type { Shading } from '../render/renderer';
 
 /** View settings as the interface sees them (it may not import the render layer). */
@@ -6,6 +6,7 @@ export type { Shading, ViewSettings } from '../render/renderer';
 
 import type { Action } from './actions';
 import type { Editor } from './editor';
+import { keysOf } from './key-selection';
 import type { Dir } from './view-cube';
 
 export const SHADING_TITLES: Record<Shading, string> = {
@@ -285,6 +286,35 @@ export function editorActions(editor: Editor): Action[] {
       title: 'Position key here',
       group: 'Animation',
       run: () => editor.setKey('place', true),
+    },
+    {
+      id: 'anim.duplicateKeys',
+      title: 'Copy the picked keys to this frame',
+      group: 'Animation',
+      run: () => {
+        if (!editor.keySelection.duplicateAt(editor.animFrame.get()))
+          editor.toast('Pick keys on the timeline first');
+      },
+      enabled: () => editor.keySelection.keys.length > 0,
+    },
+    {
+      id: 'anim.selectKeys',
+      title: 'Pick all keys on the timeline',
+      group: 'Animation',
+      run: () => editor.keySelection.selectAll(),
+    },
+    {
+      id: 'anim.deleteKeys',
+      title: 'Delete the picked keys, or those of this frame',
+      group: 'Animation',
+      run: () => {
+        if (editor.keySelection.remove()) return;
+        const frame = editor.animFrame.get();
+        const keys = editor.sceneTargets().flatMap((n) => keysOf(n, frame, frame));
+        const command = deleteKeys(keys);
+        if (command) editor.doc.history.execute(command);
+        else editor.toast('There are no keys on this frame');
+      },
     },
     {
       id: 'anim.deleteModel',

@@ -88,6 +88,7 @@ import { TabList } from './doc-tabs';
 import type { Example } from './examples';
 import { DEFAULT_EXPORT, type ExportSettings } from './export-settings';
 import { downloadBlob, FileService, fileActions } from './files';
+import { KeySelection } from './key-selection';
 import { DEFAULT_KEYMAP, KEYMAPS, type KeymapSettings, keymapEntries } from './keymaps';
 import { DEFAULT_MESH_IMPORT, type MeshImportSettings } from './mesh-import-settings';
 import { mirrorQuads } from './mirror-handles';
@@ -355,6 +356,8 @@ export class Editor {
   /** The animation frame shown (mirrors doc.animation.frame for the interface). */
   readonly animFrame = writable(0);
   readonly playing = writable(false);
+  /** Keys picked on the timeline. */
+  readonly keySelection = new KeySelection(() => this.doc);
   private playHandle = 0;
   /** Ropes and cloth settle here, off the main thread. */
   readonly physics = new PhysicsWorker();
@@ -906,6 +909,7 @@ export class Editor {
   /** Listens to the document: panels, history state and, once attached, the renderer. */
   private bindDocument(): void {
     const doc = this.doc;
+    this.keySelection.set([]);
     doc.onPending(() => this.requestFrame());
     const unsubscribe = doc.subscribe((changes) => {
       if (changes.palette) this.paletteVersion.update((v) => v + 1);

@@ -36,6 +36,7 @@ export const ICONS: Record<string, string> = {
   scene: 'M3 4 H11 M6 9 H14 M6 14 H17 M3 4 V14 H6 M3 9 H6',
   options: 'M4 6 H16 M4 14 H16 M8 4 V8 M12 12 V16',
   mirror: 'M10 2 V18 M8 5 L4 10 L8 15 Z M12 5 L16 10 L12 15 Z',
+  copy: 'M7 7h9v9H7zM13 7V4H4v9h3',
   close: 'M5 5 L15 15 M15 5 L5 15',
   film: 'M3 4 H17 V16 H3 Z M6 4 V16 M14 4 V16 M3 8 H6 M3 12 H6 M14 8 H17 M14 12 H17',
   cone: 'M10 3 L16 15 M10 3 L4 15 M4 15 C4 17.5 16 17.5 16 15 C16 12.5 4 12.5 4 15',
