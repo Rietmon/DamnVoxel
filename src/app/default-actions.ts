@@ -242,6 +242,14 @@ export function editorActions(editor: Editor): Action[] {
       checked: () => editor.ui.get().timeline,
     },
     {
+      id: 'ui.slices',
+      title: 'Three slices: draw layer by layer',
+      group: 'View',
+      keys: ['Alt+KeyT'],
+      run: () => editor.ui.update((u) => ({ ...u, slices: !u.slices })),
+      checked: () => editor.ui.get().slices,
+    },
+    {
       id: 'anim.play',
       title: 'Play / stop',
       group: 'Animation',

@@ -28,6 +28,7 @@ const TOOLS = [
   'select-box',
   'select-region',
   'move',
+  'measure',
 ];
 
 describe('tool families', () => {

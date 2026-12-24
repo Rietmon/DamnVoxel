@@ -10,8 +10,8 @@
 </script>
 
 <div class="layer" aria-hidden="true">
-  {#each $labels as label (label.axis)}
-    <span class="label {AXIS[label.axis]}" style:transform="translate({label.x}px, {label.y}px)">
+  {#each $labels as label, i (i)}
+    <span class="label {label.axis === undefined ? 'plain' : AXIS[label.axis]}" style:transform="translate({label.x}px, {label.y}px)">
       {label.text}
     </span>
   {/each}
@@ -34,6 +34,10 @@
     background: rgb(20 22 26 / 72%);
     font: 600 11px/16px var(--mono);
     white-space: nowrap;
+  }
+  .plain {
+    margin-top: -14px;
+    color: #fff;
   }
   .x {
     color: #ff8a8c;

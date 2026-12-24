@@ -45,6 +45,7 @@ export function rememberPreferences(editor: Editor): () => void {
         hidden: u.hidden,
         theme: oneOf(u.theme, ['dark', 'light', 'auto'], 'dark'),
         timeline: u.timeline === true,
+        slices: u.slices === true,
         lastTool: Object.fromEntries(
           Object.entries(u.lastTool).filter(([family, id]) => familyOf(id)?.id === family),
         ),

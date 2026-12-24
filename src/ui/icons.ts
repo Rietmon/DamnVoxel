@@ -22,6 +22,7 @@ export const ICONS: Record<string, string> = {
     'M4 7 L10 4 L16 7 V14 L10 17 L4 14 Z M4 7 L10 10 L16 7 M10 10 V17 M7 2 H8 M12 2 H13',
   'select-region': 'M3 17 L12 8 M14 2 V5 M17 4.5 L15 6.5 M18 9 H15 M11 4.5 L13 6.5',
   move: 'M10 2 V18 M2 10 H18 M8 4 L10 2 L12 4 M8 16 L10 18 L12 16 M4 8 L2 10 L4 12 M16 8 L18 10 L16 12',
+  measure: 'M2 12 L12 2 L18 8 L8 18 Z M5 9 L7 11 M7.5 6.5 L10.5 9.5 M10 4 L12 6',
   // What the tool does
   add: 'M10 4 V16 M4 10 H16',
   erase: 'M4 10 H16',

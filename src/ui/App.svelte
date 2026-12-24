@@ -132,6 +132,7 @@
         </button>
       {/if}
     </main>
+    {#if $ui.slices && !$ui.hidden && !$rendering}{#await import('./SlicesPanel.svelte') then { default: SlicesPanel }}<SlicesPanel {editor} />{/await}{/if}
     {#if $ui.timeline && !$ui.hidden}{#await import('./Timeline.svelte') then { default: Timeline }}<Timeline {editor} />{/await}{/if}
     </div>
     {#if !narrow && !$ui.hidden}

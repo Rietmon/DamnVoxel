@@ -38,7 +38,7 @@ export const TOOL_FAMILIES: readonly ToolFamily[] = [
     title: 'Select',
     tools: ['select-rect', 'select-lasso', 'select-box', 'select-region'],
   },
-  { id: 'move', title: 'Move', tools: ['move'] },
+  { id: 'move', title: 'Move and measure', tools: ['move', 'measure'] },
 ];
 
 export function familyOf(toolId: string): ToolFamily | undefined {

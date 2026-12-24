@@ -21,6 +21,7 @@ import { PIPETTE_CURSOR, PipetteTool, ReplaceTool } from '../core/tools/color-to
 import { CurveTool } from '../core/tools/curve-tool';
 import { FaceTool } from '../core/tools/face';
 import { FillTool } from '../core/tools/fill-tool';
+import { MeasureTool } from '../core/tools/measure-tool';
 import { type Floating, MoveTool } from '../core/tools/move';
 import { RopeTool } from '../core/tools/rope-tool';
 import { SculptTool } from '../core/tools/sculpt-tool';
@@ -132,6 +133,7 @@ export class ToolController implements ToolContext {
       new BoxSelectTool(),
       new RegionSelectTool(),
       new MoveTool(),
+      new MeasureTool(),
     ]) {
       this.tools.set(tool.id, tool);
     }

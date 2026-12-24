@@ -14,6 +14,8 @@ export interface UiState {
   theme: Theme;
   /** The animation timeline is shown under the view. */
   timeline: boolean;
+  /** The three flat slices are shown under the view. */
+  slices: boolean;
 }
 
 export const SIDE_WIDTH = { min: 240, max: 560, initial: 288 };
@@ -25,6 +27,7 @@ export const DEFAULT_UI_STATE: UiState = {
   lastTool: { shape: 'box', color: 'pipette', select: 'select-rect' },
   theme: 'dark',
   timeline: false,
+  slices: false,
 };
 
 export function clampSideWidth(width: number): number {

@@ -209,6 +209,7 @@ export class TestContext implements ToolContext {
 /** An overlay sink that counts what a tool draws, by kind. */
 export class RecordingSink implements OverlaySink {
   readonly calls: Record<string, number> = {};
+  readonly labels: string[] = [];
   readonly paths: { points: readonly [number, number][]; closed: boolean }[] = [];
 
   private count(kind: string): void {
@@ -229,6 +230,11 @@ export class RecordingSink implements OverlaySink {
 
   handle(): void {
     this.count('handle');
+  }
+
+  label(_p: Vec3, text: string): void {
+    this.count('label');
+    this.labels.push(text);
   }
 
   screenPath(points: readonly [number, number][], closed: boolean): void {

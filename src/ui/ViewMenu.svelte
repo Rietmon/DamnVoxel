@@ -235,6 +235,11 @@
       </label>
       <p class="note">Beyond the slice nothing shows or gets drawn. Alt+↑ / Alt+↓ — one voxel.</p>
     {/if}
+    <label class="check inline">
+      <input type="checkbox" checked={$ui.slices} onchange={() => editor.actions.run('ui.slices')} />
+      Three slices to draw on
+      <kbd>{key('ui.slices')}</kbd>
+    </label>
   </section>
   <section>
     <h3>Camera</h3>

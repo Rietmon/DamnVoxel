@@ -48,6 +48,7 @@ const HINTS: Record<string, ModifierHint[]> = {
   stairs: SHAPE,
   arch: SHAPE,
   pipette: [],
+  measure: [],
   fill: [{ keys: ['shift'], text: 'erase area' }],
   replace: [{ keys: ['alt'], text: 'pick color' }],
   'select-rect': SELECT,

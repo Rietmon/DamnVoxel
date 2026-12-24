@@ -195,7 +195,8 @@ export type GhostMode = 'add' | 'erase' | 'paint' | 'select' | 'onionPrev' | 'on
 
 /** Lines, outlines and handles a tool wants drawn this frame, in world space. */
 export interface OverlaySink {
-  line(a: Vec3, b: Vec3, color: readonly number[], width?: number): void;
+  /** `through`: the model does not hide it. */
+  line(a: Vec3, b: Vec3, color: readonly number[], width?: number, through?: boolean): void;
   /** Outline of one face of a voxel of an object. */
   faceOutline(
     object: VoxelObject,
@@ -215,6 +216,8 @@ export interface OverlaySink {
   ): void;
   /** A square handle of `size` CSS pixels at a world point. */
   handle(p: Vec3, color: readonly number[], size?: number): void;
+  /** Text at a world point, in the colour of an axis or plain. */
+  label(p: Vec3, text: string, axis?: 0 | 1 | 2): void;
   /** A path on the screen (selection rectangle, lasso), viewport pixels. */
   screenPath(points: readonly [number, number][], closed: boolean): void;
 }

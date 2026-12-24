@@ -55,7 +55,8 @@ export interface RulerLabel {
   x: number;
   y: number;
   text: string;
-  axis: 0 | 1 | 2;
+  /** Whose colour it takes; none: plain. */
+  axis?: 0 | 1 | 2;
 }
 
 const STEPS = [1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024];

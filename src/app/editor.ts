@@ -11,7 +11,7 @@ import {
 import { type CameraView, SetCameraSlotCommand } from '../core/cameras';
 import { copyVoxels, remapClip } from '../core/clipboard';
 import { blue, green, red } from '../core/color';
-import { CHUNK_SIZE, keyX, keyY, keyZ } from '../core/coords';
+import { CHUNK_SIZE, keyX, keyY, keyZ, type Vec3i } from '../core/coords';
 import { VoxelDocument } from '../core/document';
 import { extractSelection } from '../core/extract';
 import { CompositeCommand } from '../core/history';
@@ -47,7 +47,13 @@ import {
 } from '../core/slice';
 import { patternFromVolume } from '../core/tools/stamp-tool';
 import type { GhostMode, OverlaySink } from '../core/tools/tool';
-import { boxToWorld, cellToWorld, composeTransform, sameTransform } from '../core/transform';
+import {
+  boxToWorld,
+  cellToWorld,
+  composeTransform,
+  localToWorld,
+  sameTransform,
+} from '../core/transform';
 import { type Box, VoxelVolume } from '../core/volume';
 import type { ImportedMesh } from '../formats/mesh-import';
 import type { ZipEntry } from '../formats/zip';
@@ -64,6 +70,7 @@ import { type FrameJob, MAX_FRAME_SIDE } from '../render/frame-job';
 import { LineBatch } from '../render/lines';
 import type { Vec3 } from '../render/math';
 import {
+  AXIS_COLORS,
   addAxes,
   addFaceOutline,
   addLocalBox,
@@ -301,6 +308,8 @@ export class Editor {
   );
   /** The view slice: a cut along a world axis, or null for none. */
   readonly slice = writable<WorldSlice | null>(null, (a, b) => sliceKey(a) === sliceKey(b));
+  /** Where the three flat slices meet, in cells of the edited object; null: they are closed. */
+  readonly slicePoint = writable<Vec3i | null>(null);
   /** The axis the slice took last, for the next time it is turned on. */
   private sliceAxis: 0 | 1 | 2 = 1;
   /** Panel width, folded sections: the layout the user arranged. */
@@ -525,6 +534,8 @@ export class Editor {
   /** Lines drawn over everything, never hidden by the model: the gizmo. */
   private readonly overlayTop = new LineBatch();
   private fitPending = false;
+  /** Texts the tool put in the view this frame. */
+  private toolLabels: RulerLabel[] = [];
   private screenPaths: { points: [number, number][]; closed: boolean }[] = [];
   /** Selection bounds are a walk over every selected voxel: computed once per change. */
   private selectionBounds: { object: VoxelObject | null; revision: number; box: Box | null } = {
@@ -2337,6 +2348,11 @@ export class Editor {
     this.toast(`Stamp “${name}”: ${pattern.size.join(' × ')}`);
   }
 
+  setSlicePoint(point: Vec3i | null): void {
+    this.slicePoint.set(point);
+    this.requestFrame();
+  }
+
   /** Sets the slice and says where it is. */
   setSlice(slice: WorldSlice | null): void {
     if (slice) this.sliceAxis = slice.axis;
@@ -2797,7 +2813,8 @@ export class Editor {
 
   /** Tools draw their outlines and handles through this, in world space. */
   private readonly overlaySink: OverlaySink = {
-    line: (a, b, color, width) => this.overlay.add(a, b, color, width),
+    line: (a, b, color, width, through) =>
+      (through ? this.overlayTop : this.overlay).add(a, b, color, width),
     faceOutline: (object, x, y, z, face, color) =>
       addFaceOutline(this.overlay, worldTransform(object), x, y, z, face, color),
     cellBox: (object, min, max, color, width) => {
@@ -2808,6 +2825,10 @@ export class Editor {
         color,
         width ?? 1.5,
       );
+    },
+    label: (p, text, axis) => {
+      const s = this.camera.project(p);
+      if (s[2] >= -1 && s[2] <= 1) this.toolLabels.push({ x: s[0], y: s[1], text, axis });
     },
     screenPath: (points, closed) => {
       this.screenPaths.push({ points: [...points], closed });
@@ -2841,6 +2862,24 @@ export class Editor {
     const object = this.activeObject.get();
     if (!object || isHidden(object)) return;
     const t = worldTransform(object);
+    const cut = this.mode.get() === 'model' ? this.slicePoint.get() : null;
+    if (cut) {
+      const b = object.volume.getBounds();
+      const lo = b ? [b.minX - 1, b.minY - 1, b.minZ - 1] : cut.map((c) => c - 8);
+      const hi = b ? [b.maxX + 2, b.maxY + 2, b.maxZ + 2] : cut.map((c) => c + 9);
+      for (const axis of [0, 1, 2]) {
+        const corner = (u: number, v: number) => {
+          const p = [0, 0, 0];
+          p[axis] = cut[axis]! + 0.5;
+          p[(axis + 1) % 3] = (u ? hi : lo)[(axis + 1) % 3]!;
+          p[(axis + 2) % 3] = (v ? hi : lo)[(axis + 2) % 3]!;
+          return localToWorld(t, p[0]!, p[1]!, p[2]!);
+        };
+        const ring = [corner(0, 0), corner(1, 0), corner(1, 1), corner(0, 1)];
+        for (let i = 0; i < 4; i++)
+          this.overlay.add(ring[i]!, ring[(i + 1) % 4]!, AXIS_COLORS[axis]!, 1.5);
+      }
+    }
     if (view.chunks) {
       for (const key of object.volume.chunkKeys()) {
         const x = keyX(key) * CHUNK_SIZE;
@@ -2895,6 +2934,7 @@ export class Editor {
     const batch = this.overlay;
     batch.clear();
     this.screenPaths = [];
+    this.toolLabels = [];
     if (view.axes) addAxes(batch, this.camera);
     this.overlayTop.clear();
     if (this.mode.get() === 'scene') {
@@ -2919,18 +2959,18 @@ export class Editor {
     this.addViewAids(view);
     const object = this.activeObject.get();
     const box = view.bounds && object && !isHidden(object) ? object.volume.getBounds() : null;
+    const labels = this.toolLabels;
     if (box && object) {
       const t = worldTransform(object);
       const ink = hexToRgb(view.gridColor);
       const { min, max } = worldBox(box, t);
-      this.rulerLabels.set(
-        t.turn
+      labels.push(
+        ...(t.turn
           ? addTurnedRuler(batch, this.camera, box, t, ink)
-          : addRuler(batch, this.camera, min, max, ink),
+          : addRuler(batch, this.camera, min, max, ink)),
       );
-    } else if (this.rulerLabels.get().length > 0) {
-      this.rulerLabels.set([]);
     }
+    if (labels.length > 0 || this.rulerLabels.get().length > 0) this.rulerLabels.set(labels);
   }
 
   private frame(now: number): void {

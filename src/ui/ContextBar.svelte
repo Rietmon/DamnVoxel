@@ -415,6 +415,9 @@
     {#if SOLID.has($toolId)}
       <span class="label hint">Ctrl — height</span>
     {/if}
+    {#if $toolId === 'measure'}
+      <span class="label hint">Drag from voxel to voxel, or click both · Esc clears</span>
+    {/if}
     {#if $toolId === 'pipette'}
       <span class="label hint">Click a voxel to take its color</span>
     {/if}

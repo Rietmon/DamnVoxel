@@ -73,6 +73,7 @@ export function toolActions(editor: Editor): Action[] {
     tool('select-box', 'Box select', 'KeyU'),
     tool('select-region', 'Magic wand', 'KeyW'),
     tool('move', 'Move selection', 'KeyT'),
+    tool('measure', 'Ruler', 'Shift+KeyR'),
     {
       id: 'select.regionMode',
       title: 'Magic wand: volume / face / color',
