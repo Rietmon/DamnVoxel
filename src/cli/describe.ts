@@ -1,9 +1,12 @@
+import { keyFrames } from '../core/animation';
 import { forEachVoxel } from '../core/boolean';
 import type { VoxelDocument } from '../core/document';
 import { colorCounts } from '../core/palette-edit';
+import { worldPivot } from '../core/pivot';
 import { type GroupNode, type SceneNode, type VoxelObject, worldTransform } from '../core/scene';
 import { worldBounds } from '../core/scene-edit';
-import { cellToLocal } from '../core/transform';
+import { cellToLocal, turnOf } from '../core/transform';
+import { anglesOfTurn } from '../core/turn';
 import type { Box } from '../core/volume';
 import { CliError, colorName } from './model';
 
@@ -11,6 +14,8 @@ import { CliError, colorName } from './model';
  * What the command line says about a document (docs/cli.md): the scene as a tree, the palette
  * in use and slices of an object as text, each also as JSON for programs.
  */
+
+const short = (v: number) => +v.toFixed(2);
 
 const boxText = (b: Box | null) =>
   b
@@ -34,6 +39,9 @@ function nodeJson(doc: VoxelDocument, node: SceneNode): Record<string, unknown> 
     kind: node.kind,
     at: [t.x, t.y, t.z],
     ...(t.orientation ? { orientation: t.orientation } : {}),
+    ...(t.turn ? { degrees: anglesOfTurn(turnOf(t).turn) } : {}),
+    ...(node.pivot ? { pivot: worldPivot(node) } : {}),
+    ...(keyFrames(node).length > 0 ? { keys: keyFrames(node) } : {}),
     ...(node.hidden ? { hidden: true } : {}),
   };
   if (node.kind === 'group')
@@ -90,13 +98,20 @@ export function infoText(doc: VoxelDocument): string {
       const flags = [
         n.hidden ? 'hidden' : '',
         t.orientation ? `orientation ${t.orientation}` : '',
+        t.turn
+          ? `turned ${anglesOfTurn(turnOf(t).turn)
+              .map((a) => +a.toFixed(1))
+              .join(', ')}° (X, Y, Z)`
+          : '',
+        n.pivot ? `pivot ${worldPivot(n).map(short).join(',')}` : '',
+        keyFrames(n).length > 0 ? `keys on frames ${keyFrames(n).join(', ')}` : '',
         n.kind === 'object' && n.program
           ? `program(${Object.entries(n.program.params)
               .map(([k, v]) => `${k}=${v}`)
               .join(', ')})`
           : '',
       ].filter(Boolean);
-      const at = `at ${t.x},${t.y},${t.z}`;
+      const at = `at ${[t.x, t.y, t.z].map(short).join(',')}`;
       if (n.kind === 'group') {
         lines.push(
           `${indent}[group] #${n.id} “${n.name}” ${at}${flags.length ? `; ${flags.join('; ')}` : ''}`,

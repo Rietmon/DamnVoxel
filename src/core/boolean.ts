@@ -11,16 +11,17 @@ import {
 } from './coords';
 import type { VoxelDocument } from './document';
 import { type Command, CompositeCommand } from './history';
+import { placedVolume } from './resample';
 import { type VoxelObject, worldTransform } from './scene';
 import { InsertNodeCommand, removeNodeCommand } from './scene-edit';
-import { cellToLocal, cellToWorld } from './transform';
 import { VoxelVolume } from './volume';
 import { VoxelTransaction } from './voxel-edit';
 
 /**
  * Booleans between objects and splitting one apart. Objects are
  * placed by whole-voxel transforms with axis-aligned turns, so a voxel of one object lands on
- * exactly one cell of another: the operations are exact, with no resampling.
+ * exactly one cell of another: the operations are exact. An object with a free turn is resampled
+ * into the cells of the target first (core/resample.ts).
  */
 
 export type BooleanOp = 'union' | 'subtract' | 'intersect';
@@ -52,15 +53,7 @@ export function forEachVoxel(
 
 /** The voxels of `tool` in the cells of `target`. */
 function inTarget(target: VoxelObject, tool: VoxelObject): VoxelVolume {
-  const out = new VoxelVolume();
-  const from = worldTransform(tool);
-  const to = worldTransform(target);
-  forEachVoxel(tool.volume, (x, y, z, c) => {
-    const w = cellToWorld(from, x, y, z);
-    const [lx, ly, lz] = cellToLocal(to, w[0], w[1], w[2]);
-    out.set(lx, ly, lz, c);
-  });
-  return out;
+  return placedVolume(tool.volume, worldTransform(tool), worldTransform(target));
 }
 
 /**
@@ -158,6 +151,7 @@ export function splitObject(
     });
     const o = doc.scene.createObject(`${object.name} · ${i + 2}`, part);
     o.transform = object.transform;
+    if (object.pivot) o.pivot = object.pivot;
     o.layer = object.layer;
     made.push(o);
   });

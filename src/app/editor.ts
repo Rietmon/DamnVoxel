@@ -5,6 +5,7 @@ import {
   type KeyKind,
   keyAt,
   keyFrames,
+  roundLength,
   showFrame,
 } from '../core/animation';
 import { type CameraView, SetCameraSlotCommand } from '../core/cameras';
@@ -23,7 +24,6 @@ import {
   type Layer,
   NO_LAYER,
   type SceneNode,
-  type Transform,
   type VoxelObject,
   worldTransform,
 } from '../core/scene';
@@ -37,10 +37,17 @@ import {
 } from '../core/scene-edit';
 import { SelectionMask, selectionToVolume } from '../core/selection';
 import { SelectionTransaction, type SelectMode } from '../core/selection-edit';
-import { clipBox, type LocalClip, sliceClip, sliceKey, type WorldSlice } from '../core/slice';
+import {
+  clipBox,
+  isClipped,
+  type LocalClip,
+  sliceClip,
+  sliceKey,
+  type WorldSlice,
+} from '../core/slice';
 import { patternFromVolume } from '../core/tools/stamp-tool';
 import type { GhostMode, OverlaySink } from '../core/tools/tool';
-import { cellToWorld, composeTransform } from '../core/transform';
+import { boxToWorld, cellToWorld, composeTransform, sameTransform } from '../core/transform';
 import { type Box, VoxelVolume } from '../core/volume';
 import type { ImportedMesh } from '../formats/mesh-import';
 import type { ZipEntry } from '../formats/zip';
@@ -56,7 +63,15 @@ import { CameraController, type CameraState } from '../render/camera-controller'
 import { type FrameJob, MAX_FRAME_SIDE } from '../render/frame-job';
 import { LineBatch } from '../render/lines';
 import type { Vec3 } from '../render/math';
-import { addAxes, addFaceOutline, addRuler, type RulerLabel, worldBox } from '../render/overlays';
+import {
+  addAxes,
+  addFaceOutline,
+  addLocalBox,
+  addRuler,
+  addTurnedRuler,
+  type RulerLabel,
+  worldBox,
+} from '../render/overlays';
 import type { Accumulation, PathTracer } from '../render/pathtracer';
 import { DEFAULT_RENDER, type RenderSettings } from '../render/render-settings';
 import { DEFAULT_VIEW, hexToRgb, Renderer, type ViewSettings } from '../render/renderer';
@@ -193,9 +208,6 @@ export function sliceTitle(slice: WorldSlice): string {
   const along = slice.axis === 1 ? 'height' : AXIS_NAMES[slice.axis];
   return `${along}: visible ${slice.dir > 0 ? 'up to' : 'from'} ${slice.at}`;
 }
-
-const sameTransform = (a: Transform, b: Transform) =>
-  a.x === b.x && a.y === b.y && a.z === b.z && a.orientation === b.orientation;
 
 /** The camera as panels show it: angles in radians, fov in degrees. */
 /** The last run of the open program, as its window shows it. */
@@ -550,6 +562,7 @@ export class Editor {
       () => this.doc,
       this.camera,
       () => this.sceneTargets(),
+      () => this.tools.settings.turnStep,
     );
     this.sceneMode = new SceneMode(this);
     // A family button in the tool rail stands for the last tool used from it.
@@ -952,8 +965,6 @@ export class Editor {
     this.activeObject.set(objects.find((o) => o.id === tab.activeObjectId) ?? objects[0] ?? null);
     this.mode.set(tab.mode);
     this.references.set(tab.references);
-    const lastKey = Math.max(0, ...animatedNodes(doc).flatMap((n) => keyFrames(n)));
-    if (lastKey > doc.animation.end) doc.animation.end = lastKey;
     this.animFrame.set(doc.animation.frame);
     this.selectionSets.set(tab.selectionSets);
     this.tools.refreshCursor();
@@ -1801,21 +1812,38 @@ export class Editor {
     if (this.playing.get()) {
       this.playing.set(false);
       cancelAnimationFrame(this.playHandle);
+      // From somewhere between two frames back onto one, where things are edited.
+      this.goToFrame(this.animFrame.get());
       return;
     }
     this.playing.set(true);
+    const a = this.doc.animation;
+    // From the shown frame; from the start when it is outside the range or at the end of it.
+    let at = this.animFrame.get();
+    if (at < a.start || at >= a.end) at = a.start;
     let last = performance.now();
     const tick = (now: number) => {
       if (!this.playing.get()) return;
       const a = this.doc.animation;
-      if (now - last >= 1000 / Math.max(1, a.fps)) {
-        last = now;
-        if (!a.loop && this.animFrame.get() >= a.end) {
+      const length = roundLength(a);
+      // A hidden tab stops the clock: never more than a round at once.
+      at += Math.min(length, ((now - last) / 1000) * a.fps);
+      last = now;
+      if (at >= a.start + length) {
+        if (!a.loop) {
           this.playing.set(false);
+          this.goToFrame(a.end);
           return;
         }
-        this.stepFrame(1);
+        at = a.start + ((at - a.start) % length);
       }
+      if (at < a.start) at = a.start;
+      const frame = Math.floor(at);
+      if (a.smooth) {
+        showFrame(this.doc, frame, at);
+        this.animFrame.set(frame);
+        this.requestFrame();
+      } else if (frame !== this.animFrame.get()) this.goToFrame(frame);
       this.playHandle = requestAnimationFrame(tick);
     };
     this.playHandle = requestAnimationFrame(tick);
@@ -1892,17 +1920,7 @@ export class Editor {
     if (this.mode.get() === 'model' && object && !object.selection.isEmpty) {
       const b = object.selection.getBounds();
       if (b) {
-        const t = worldTransform(object);
-        const p = cellToWorld(t, b.minX, b.minY, b.minZ);
-        const q = cellToWorld(t, b.maxX, b.maxY, b.maxZ);
-        box = {
-          minX: Math.min(p[0], q[0]),
-          minY: Math.min(p[1], q[1]),
-          minZ: Math.min(p[2], q[2]),
-          maxX: Math.max(p[0], q[0]),
-          maxY: Math.max(p[1], q[1]),
-          maxZ: Math.max(p[2], q[2]),
-        };
+        box = boxToWorld(worldTransform(object), b);
       }
     }
     box ??= worldBounds(this.sceneTargets());
@@ -2351,7 +2369,11 @@ export class Editor {
     const volume = base?.volume ?? object.volume;
     const bounds = base ? base.bounds : object.volume.getBounds();
     const clip = this.clipOf(object);
-    return { volume, bounds: bounds && clip ? clipBox(bounds, clip) : bounds };
+    return {
+      volume,
+      bounds: bounds && clip ? clipBox(bounds, clip) : bounds,
+      hidden: clip?.plane ? (x, y, z) => isClipped(clip, x, y, z) : null,
+    };
   }
 
   /** Runs an action chosen in the command palette and remembers it as recent. */
@@ -2755,7 +2777,7 @@ export class Editor {
       return;
     }
     const { min, max } = worldBox(box, worldTransform(object));
-    this.overlay.addBox(min, max, [0.45, 0.72, 1, 0.9], 1.25);
+    addLocalBox(this.overlay, box, worldTransform(object), [0.45, 0.72, 1, 0.9], 1.25);
     const info = this.selectionInfo.get()!;
     const top = this.camera.project([(min[0] + max[0]) / 2, max[1], (min[2] + max[2]) / 2]);
     this.selectionLabel.set(
@@ -2775,11 +2797,13 @@ export class Editor {
     faceOutline: (object, x, y, z, face, color) =>
       addFaceOutline(this.overlay, worldTransform(object), x, y, z, face, color),
     cellBox: (object, min, max, color, width) => {
-      const w = worldBox(
+      addLocalBox(
+        this.overlay,
         { minX: min[0], minY: min[1], minZ: min[2], maxX: max[0], maxY: max[1], maxZ: max[2] },
         worldTransform(object),
+        color,
+        width ?? 1.5,
       );
-      this.overlay.addBox(w.min, w.max, color, width);
     },
     screenPath: (points, closed) => {
       this.screenPaths.push({ points: [...points], closed });
@@ -2818,7 +2842,8 @@ export class Editor {
         const x = keyX(key) * CHUNK_SIZE;
         const y = keyY(key) * CHUNK_SIZE;
         const z = keyZ(key) * CHUNK_SIZE;
-        const w = worldBox(
+        addLocalBox(
+          this.overlay,
           {
             minX: x,
             minY: y,
@@ -2828,8 +2853,9 @@ export class Editor {
             maxZ: z + CHUNK_SIZE - 1,
           },
           t,
+          CHUNK_LINE,
+          1,
         );
-        this.overlay.addBox(w.min, w.max, CHUNK_LINE, 1);
       }
     }
     const slice = this.slice.get();
@@ -2869,8 +2895,12 @@ export class Editor {
     this.overlayTop.clear();
     if (this.mode.get() === 'scene') {
       for (const node of this.selectedNodes.get()) {
+        if (isHidden(node)) continue;
+        const own = node.kind === 'object' ? node.volume.getBounds() : null;
+        const t = worldTransform(node);
         const b = worldBounds([node]);
-        if (b && !isHidden(node))
+        if (own && t.turn) addLocalBox(batch, own, t, SELECTED_NODE, 2);
+        else if (b)
           batch.addBox(
             [b.minX, b.minY, b.minZ],
             [b.maxX + 1, b.maxY + 1, b.maxZ + 1],
@@ -2886,8 +2916,14 @@ export class Editor {
     const object = this.activeObject.get();
     const box = view.bounds && object && !isHidden(object) ? object.volume.getBounds() : null;
     if (box && object) {
-      const { min, max } = worldBox(box, worldTransform(object));
-      this.rulerLabels.set(addRuler(batch, this.camera, min, max, hexToRgb(view.gridColor)));
+      const t = worldTransform(object);
+      const ink = hexToRgb(view.gridColor);
+      const { min, max } = worldBox(box, t);
+      this.rulerLabels.set(
+        t.turn
+          ? addTurnedRuler(batch, this.camera, box, t, ink)
+          : addRuler(batch, this.camera, min, max, ink),
+      );
     } else if (this.rulerLabels.get().length > 0) {
       this.rulerLabels.set([]);
     }

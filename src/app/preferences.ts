@@ -1,5 +1,5 @@
 import { MAX_BRUSH_SIZE } from '../core/tools/stamp';
-import type { ToolSettings } from '../core/tools/tool';
+import { type ToolSettings, TURN_STEPS } from '../core/tools/tool';
 import { DEFAULT_VIEW } from '../render/renderer';
 import type { Editor } from './editor';
 import { vetExport } from './export-settings';
@@ -84,6 +84,7 @@ export function rememberPreferences(editor: Editor): () => void {
         faceByColor: s.faceByColor,
         selectMode: s.selectMode,
         regionMode: s.regionMode,
+        turnStep: s.turnStep,
       }),
       allowed: (s) => ({
         ...s,
@@ -111,6 +112,7 @@ export function rememberPreferences(editor: Editor): () => void {
         sculptDirection: oneOf(s.sculptDirection, ['normal', 'up', 'all'], 'normal'),
         selectMode: oneOf(s.selectMode, ['replace', 'add', 'subtract', 'intersect'], 'replace'),
         regionMode: oneOf(s.regionMode, ['volume', 'face', 'color'], 'volume'),
+        turnStep: oneOf(s.turnStep, TURN_STEPS, 90),
       }),
     }),
     persist(boxed(tools.activeToolId), 'tool', {

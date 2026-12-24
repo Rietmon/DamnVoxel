@@ -137,7 +137,13 @@ export interface ToolSettings {
   sculptDirection: SculptDirection;
   /** Sculpt: new voxels take the current colour (else the colour of their neighbours). */
   sculptUseColor: boolean;
+  /** Scene mode: rings and Q / E turn objects by this many degrees. */
+  turnStep: TurnStep;
 }
+
+/** 90 keeps objects on the voxel grid; smaller steps turn them freely. */
+export type TurnStep = 90 | 45 | 15 | 5 | 1;
+export const TURN_STEPS: readonly TurnStep[] = [90, 45, 15, 5, 1];
 
 export const DEFAULT_TOOL_SETTINGS: ToolSettings = {
   action: 'add',
@@ -172,6 +178,7 @@ export const DEFAULT_TOOL_SETTINGS: ToolSettings = {
   sculptMode: 'grow',
   sculptDirection: 'normal',
   sculptUseColor: false,
+  turnStep: 90,
 };
 
 /** What the preview ghost means: drawn in the colour it will get, red for erase. */

@@ -3,7 +3,7 @@ import { FACE_NORMALS } from '../core/coords';
 import type { VoxelDocument } from '../core/document';
 import { meshForExport, type QuadMesh } from '../core/export-mesh';
 import { isHidden, type VoxelObject, worldTransform } from '../core/scene';
-import { faceToWorld, localToWorld } from '../core/transform';
+import { dirToWorld, localToWorld } from '../core/transform';
 import type { VoxelVolume } from '../core/volume';
 
 /**
@@ -87,10 +87,14 @@ function basis(view: View): Basis {
 const dot = (a: readonly number[], x: number, y: number, z: number) =>
   a[0]! * x + a[1]! * y + a[2]! * z;
 
-/** World-space quads of the objects: 4 corners each, a world face and a palette id. */
+/** World-space quads of the objects: 4 corners each, the object's own face and a palette id. */
 interface WorldQuads {
   positions: Float32Array;
   faces: Uint8Array;
+  /** World normals: a freely turned object has slanted faces. */
+  normals: Float32Array;
+  /** Object-space corners, for the voxel grid on the faces. */
+  local: Float32Array;
   colors: Uint16Array;
   count: number;
 }
@@ -106,6 +110,8 @@ function worldQuads(objects: readonly VoxelObject[]): WorldQuads {
   });
   const positions = new Float32Array(total * 12);
   const faces = new Uint8Array(total);
+  const normals = new Float32Array(total * 3);
+  const local = new Float32Array(total * 12);
   const colors = new Uint16Array(total);
   let q = 0;
   for (const { o, mesh } of parts) {
@@ -120,12 +126,14 @@ function worldQuads(objects: readonly VoxelObject[]): WorldQuads {
           mesh.positions[s + 2]!,
         );
         positions.set(w, (q * 4 + c) * 3);
+        for (let a = 0; a < 3; a++) local[(q * 4 + c) * 3 + a] = mesh.positions[s + a]!;
       }
-      faces[q] = faceToWorld(t, mesh.faces[i]!);
+      faces[q] = mesh.faces[i]!;
+      normals.set(dirToWorld(t, ...FACE_NORMALS[mesh.faces[i]!]!), q * 3);
       colors[q] = mesh.colors[i]!;
     }
   }
-  return { positions, faces, colors, count: total };
+  return { positions, faces, normals, local, colors, count: total };
 }
 
 /** One view of the scene. */
@@ -179,8 +187,11 @@ export function renderView(doc: VoxelDocument, view: View, o: RenderOptions): Im
   const sys = new Float64Array(4);
   const dz = new Float64Array(4);
   for (let q = 0; q < quads.count; q++) {
-    const face = quads.faces[q]!;
-    const n = FACE_NORMALS[face]!;
+    const n = [
+      quads.normals[q * 3]!,
+      quads.normals[q * 3 + 1]!,
+      quads.normals[q * 3 + 2]!,
+    ] as const;
     const facing = dot(d, n[0], n[1], n[2]);
     if (facing <= 1e-6) continue;
     const id = quads.colors[q]!;
@@ -190,7 +201,8 @@ export function renderView(doc: VoxelDocument, view: View, o: RenderOptions): Im
     const glassy = alpha(c) < 255 ? 1.1 : 1;
     const base = [red(c) * shade * glassy, green(c) * shade * glassy, blue(c) * shade * glassy];
     // The two axes the face lies along.
-    const along = n[0] !== 0 ? [1, 2] : n[1] !== 0 ? [0, 2] : [0, 1];
+    const axis = quads.faces[q]! >> 1;
+    const along = axis === 0 ? [1, 2] : axis === 1 ? [0, 2] : [0, 1];
     for (let k = 0; k < 4; k++) {
       const s = (q * 4 + k) * 3;
       sxs[k] = sx(dot(r, P[s]!, P[s + 1]!, P[s + 2]!));
@@ -235,7 +247,7 @@ export function renderView(doc: VoxelDocument, view: View, o: RenderOptions): Im
               const s0 = (q * 4 + i0) * 3 + ax;
               const s1 = (q * 4 + i1) * 3 + ax;
               const s2 = (q * 4 + i2) * 3 + ax;
-              const v = w0 * P[s0]! + w1 * P[s1]! + w2 * P[s2]!;
+              const v = w0 * quads.local[s0]! + w1 * quads.local[s1]! + w2 * quads.local[s2]!;
               const f = v - Math.floor(v);
               if (Math.min(f, 1 - f) < lineW) k = 0.8;
             }

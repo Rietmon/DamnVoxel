@@ -21,12 +21,13 @@ export interface VoxelPick {
 export interface PickSource {
   volume: VolumeReader;
   bounds: Box | null;
+  /** Voxels a slanted cut hides: the ray goes through them. */
+  hidden?: ((x: number, y: number, z: number) => boolean) | null;
 }
 
 /**
  * The nearest voxel any of the objects has under a world ray. Objects are tested in their own
- * space: the ray goes through the inverse transform, which keeps `t` (orientations are
- * orthonormal, translations integer).
+ * space: the ray goes through the inverse transform, which keeps `t` (nothing is scaled).
  */
 export function pickVoxel(
   objects: Iterable<VoxelObject>,
@@ -41,12 +42,12 @@ export function pickVoxel(
   let best: VoxelPick | null = null;
   for (const object of objects) {
     if (isHidden(object)) continue;
-    const { volume, bounds } = source(object);
+    const { volume, bounds, hidden } = source(object);
     if (!bounds) continue;
     const t = worldTransform(object);
     const o = worldToLocal(t, origin[0]!, origin[1]!, origin[2]!);
     const d = dirToLocal(t, dir[0]!, dir[1]!, dir[2]!);
-    const hit = raycastVolume(volume, bounds, o, d, best ? best.t : maxT);
+    const hit = raycastVolume(volume, bounds, o, d, best ? best.t : maxT, hidden);
     if (hit && (!best || hit.t < best.t)) {
       best = { object, x: hit.x, y: hit.y, z: hit.z, face: hit.face, t: hit.t, value: hit.value };
     }

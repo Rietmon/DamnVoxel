@@ -144,6 +144,9 @@ export interface Pbr {
   emissiveStrength: number;
   transmission: number;
   ior: number;
+  /** Medium and Cloud: light goes in and scatters; how much of it, per voxel of the way. */
+  volume: 'medium' | 'cloud' | null;
+  density: number;
 }
 
 /**
@@ -159,10 +162,12 @@ export function pbrOf(entry: PaletteEntry): Pbr {
   const get = (p: MaterialParam) => materialValue(m, p);
   const blend = type === '_blend';
   const metallic = type === '_metal' || blend ? get(METAL) : 0;
-  const roughness = type === '_diffuse' ? 0.9 : get(ROUGH);
+  const roughness =
+    type === '_diffuse' || type === '_media' || type === '_cloud' ? 0.9 : get(ROUGH);
   const glass = type === '_glass' || blend;
   const transmission = glass ? get(TRANS) : 0;
   const glowing = type === '_emit' || blend;
+  const volume = type === '_media' ? 'medium' : type === '_cloud' ? 'cloud' : null;
   const strength = glowing ? get(EMIT) * 2 ** get(FLUX) : 0;
   return {
     baseColor: [...rgb, alpha(c) / 255],
@@ -171,6 +176,8 @@ export function pbrOf(entry: PaletteEntry): Pbr {
     emissive: strength > 0 ? rgb : [0, 0, 0],
     emissiveStrength: strength,
     transmission,
-    ior: glass ? 1 + get(IOR) : 1.5,
+    ior: glass || volume === 'medium' ? 1 + get(IOR) : 1.5,
+    volume,
+    density: volume ? get(DENSITY) : 0,
   };
 }

@@ -1,7 +1,8 @@
 import { quarterTurn, reflection } from '../core/orientation';
 import { pickVoxel } from '../core/picking';
-import { isHidden, isLocked, type VoxelObject } from '../core/scene';
-import { orientNodes, transformNodes } from '../core/scene-edit';
+import { isHidden, isLocked, type SceneNode, type VoxelObject } from '../core/scene';
+import { orientNodes, transformNodes, turnCentre, turnNodes } from '../core/scene-edit';
+import { axisTurn } from '../core/turn';
 import type { ToolPointerEvent } from '../input/types';
 import type { Vec3 } from '../render/math';
 import type { Editor } from './editor';
@@ -119,7 +120,7 @@ export class SceneMode {
     }
     if (code === 'KeyQ' || code === 'KeyE') {
       const axis = shift ? this.sideAxis() : 1;
-      orientNodes(e.doc, nodes, quarterTurn(axis, code === 'KeyE'), 'Turn object');
+      this.turn(nodes, axis, code === 'KeyE');
       return true;
     }
     if (code === 'KeyH') {
@@ -127,6 +128,15 @@ export class SceneMode {
       return true;
     }
     return false;
+  }
+
+  /** One step of the turn setting about a world axis (`back`: clockwise from its + end). */
+  turn(nodes: readonly SceneNode[], axis: number, back: boolean): void {
+    const doc = this.editor.doc;
+    const step = this.editor.tools.settings.turnStep;
+    const centre = turnCentre(nodes);
+    if (step === 90 || !centre) orientNodes(doc, nodes, quarterTurn(axis, back), 'Turn object');
+    else turnNodes(doc, nodes, axisTurn(axis, back ? -step : step), centre, 'Turn object');
   }
 
   /** The world axis (X or Z) that looks most horizontal on screen. */

@@ -7,7 +7,7 @@
   import { SDF_TITLES, type SdfShape } from '../core/tools/sdf-tool';
   import { SCULPT_TITLES, type SculptDirection, type SculptMode } from '../core/tools/sculpt';
   import { MAX_BRUSH_SIZE } from '../core/tools/stamp';
-  import type { BrushMode, ToolSettings } from '../core/tools/tool';
+  import { type BrushMode, TURN_STEPS, type ToolSettings } from '../core/tools/tool';
   import Icon from './Icon.svelte';
   import NumberField from './NumberField.svelte';
   import SelectionSets from './SelectionSets.svelte';
@@ -165,6 +165,20 @@
     <span class="sep"></span>
     {@render act('object.turnYBack', '⟲')}
     {@render act('object.turnY', '⟳')}
+    <div class="seg" role="radiogroup" aria-label="Turn step">
+      {#each TURN_STEPS as step (step)}
+        <button
+          type="button"
+          role="radio"
+          aria-checked={$settings.turnStep === step}
+          class:on={$settings.turnStep === step}
+          data-tip={step === 90
+            ? 'Turn by quarters: objects stay on the voxel grid'
+            : `Turn by ${step}°: freely, the voxels stay as they are`}
+          onclick={() => set({ turnStep: step })}>{step}°</button
+        >
+      {/each}
+    </div>
     {@render act('object.flipX', '⇋')}
     <span class="sep"></span>
     {@render act('scene.duplicate', 'Copy')}

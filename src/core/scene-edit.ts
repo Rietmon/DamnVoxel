@@ -1,8 +1,13 @@
+import { cloneVolume } from './animation';
 import type { VoxelDocument } from './document';
 import { type Command, CompositeCommand } from './history';
 import { applyOrientation } from './orientation';
+import { pivotOf, worldPivot } from './pivot';
+import { placedVolume } from './resample';
 import {
+  type AnimationKeys,
   type GroupNode,
+  IDENTITY_TRANSFORM,
   isInside,
   isLocked,
   type Layer,
@@ -12,7 +17,23 @@ import {
   type VoxelObject,
   worldTransform,
 } from './scene';
-import { cellToWorld, composeTransform, invertTransform } from './transform';
+import { SelectionMask } from './selection';
+import {
+  boxCorners,
+  boxToWorld,
+  composeTransform,
+  invertTransform,
+  isOnGrid,
+  localToWorld,
+  nearestOnGrid,
+  placeIn,
+  sameTransform,
+  settleTransform,
+  turnAbout,
+  turnOf,
+  worldToLocal,
+} from './transform';
+import { invertQuat, multiplyQuat, type Quat } from './turn';
 import { type Box, VoxelVolume } from './volume';
 
 /** Memory of a node kept alive by history: its voxels, or a little for a group. */
@@ -73,14 +94,52 @@ export function removeNodeCommand(node: SceneNode, label = 'Delete'): InsertNode
   return new InsertNodeCommand(label, node, parent, parent.children.indexOf(node), false);
 }
 
+/** Where a node was in the tree and in its parent, its placement keys included. */
+interface Seat {
+  parent: GroupNode;
+  index: number;
+  transform: Transform;
+  keyed: ReadonlyMap<number, Transform> | null;
+}
+
+/** Takes a node out of its parent, remembering its place. */
+function unseat(scene: Scene, node: SceneNode): Seat {
+  const keyed = node.keys?.transforms.size ? node.keys.transforms : null;
+  return { parent: node.parent!, transform: node.transform, keyed, index: scene.detach(node) };
+}
+
+/** Puts a detached node into a group where it stood in the world, keys and all. */
+function reseat(scene: Scene, node: SceneNode, from: Seat, parent: GroupNode, index: number): void {
+  if (from.parent !== parent) {
+    const old = worldTransform(from.parent);
+    const now = worldTransform(parent);
+    const move = (t: Transform) => placeIn(now, composeTransform(old, t));
+    node.transform = move(from.transform);
+    if (from.keyed && node.keys)
+      node.keys = {
+        transforms: new Map([...from.keyed].map(([f, t]) => [f, move(t)])),
+        volumes: node.keys.volumes,
+      };
+  }
+  scene.attach(node, parent, index);
+}
+
+/** Puts a detached node back where it was. */
+function putBack(scene: Scene, node: SceneNode, seat: Seat): void {
+  node.transform = seat.transform;
+  if (seat.keyed && node.keys)
+    node.keys = { transforms: new Map(seat.keyed), volumes: node.keys.volumes };
+  scene.attach(node, seat.parent, seat.index);
+}
+
 /**
  * Moves a node to another place in the tree: another group or another position among the same
- * siblings. The node keeps its place in the world: its transform is recomputed for the new
- * parent. `index` counts the new parent's children without the node itself.
+ * siblings. The node keeps its place in the world: its transform and its placement keys are
+ * recomputed for the new parent. `index` counts the new parent's children without the node itself.
  */
 export class MoveNodeCommand implements Command {
   readonly bytes = 96;
-  private before: { parent: GroupNode; index: number; transform: Transform } | null = null;
+  private before: Seat | null = null;
 
   constructor(
     readonly label: string,
@@ -92,22 +151,15 @@ export class MoveNodeCommand implements Command {
   }
 
   apply(doc: VoxelDocument): void {
-    const node = this.node;
-    const world = worldTransform(node);
-    const oldParent = node.parent!;
-    const transform = node.transform;
-    const index = doc.scene.detach(node);
-    this.before = { parent: oldParent, index, transform };
-    node.transform = composeTransform(invertTransform(worldTransform(this.parent)), world);
-    doc.scene.attach(node, this.parent, Math.min(this.index, this.parent.children.length));
+    this.before = unseat(doc.scene, this.node);
+    const index = Math.min(this.index, this.parent.children.length);
+    reseat(doc.scene, this.node, this.before, this.parent, index);
     doc.notify('scene');
   }
 
   revert(doc: VoxelDocument): void {
-    const before = this.before!;
     doc.scene.detach(this.node);
-    this.node.transform = before.transform;
-    doc.scene.attach(this.node, before.parent, before.index);
+    putBack(doc.scene, this.node, this.before!);
     doc.notify('scene');
   }
 }
@@ -119,7 +171,7 @@ export class MoveNodeCommand implements Command {
 export class MoveNodesCommand implements Command {
   readonly bytes: number;
   private readonly nodes: readonly SceneNode[];
-  private before: { parent: GroupNode; index: number; transform: Transform }[] = [];
+  private before: Seat[] = [];
 
   constructor(
     readonly label: string,
@@ -141,7 +193,6 @@ export class MoveNodesCommand implements Command {
   }
 
   apply(doc: VoxelDocument): void {
-    const worlds = this.nodes.map((n) => worldTransform(n));
     // The reference may be one of the moved nodes: take the next sibling that stays.
     let ref = this.beforeNode;
     if (ref?.parent) {
@@ -150,23 +201,18 @@ export class MoveNodesCommand implements Command {
       while (k < siblings.length && this.nodes.includes(siblings[k]!)) k++;
       ref = siblings[k] ?? null;
     }
-    const records: typeof this.before = [];
+    const records: Seat[] = [];
     // Last first: each recorded index is right for putting nodes back first to last.
     for (let i = this.nodes.length - 1; i >= 0; i--) {
-      const node = this.nodes[i]!;
-      const parent = node.parent!;
-      const transform = node.transform;
-      records[i] = { parent, index: doc.scene.detach(node), transform };
+      records[i] = unseat(doc.scene, this.nodes[i]!);
     }
     this.before = records;
-    const inverse = invertTransform(worldTransform(this.parent));
     let index =
       ref && ref.parent === this.parent
         ? this.parent.children.indexOf(ref)
         : this.parent.children.length;
     this.nodes.forEach((node, i) => {
-      node.transform = composeTransform(inverse, worlds[i]!);
-      doc.scene.attach(node, this.parent, index++);
+      reseat(doc.scene, node, records[i]!, this.parent, index++);
     });
     doc.notify('scene');
   }
@@ -174,9 +220,7 @@ export class MoveNodesCommand implements Command {
   revert(doc: VoxelDocument): void {
     for (const node of this.nodes) doc.scene.detach(node);
     this.nodes.forEach((node, i) => {
-      const b = this.before[i]!;
-      node.transform = b.transform;
-      doc.scene.attach(node, b.parent, b.index);
+      putBack(doc.scene, node, this.before[i]!);
     });
     doc.notify('scene');
   }
@@ -302,6 +346,14 @@ export function groupNodes(
   if (!first) return null;
   const parent = first.parent!;
   const group = doc.scene.createGroup(name);
+  // A group turns about the middle of what it was made of, not about the scene's zero.
+  const box = worldBounds(items);
+  if (box) {
+    const world = worldTransform(parent);
+    const middle = [box.minX + box.maxX + 1, box.minY + box.maxY + 1, box.minZ + box.maxZ + 1];
+    const p = localToWorld(invertTransform(world), middle[0]! / 2, middle[1]! / 2, middle[2]! / 2);
+    group.pivot = p.map((v) => Math.round(v * 2) / 2) as [number, number, number];
+  }
   const parts: Command[] = [
     new InsertNodeCommand('Group', group, parent, parent.children.indexOf(first)),
   ];
@@ -326,27 +378,45 @@ export function ungroup(doc: VoxelDocument, group: GroupNode): SceneNode[] {
   return children;
 }
 
-/** A deep copy of a node with new ids, detached. */
+/** What a copy of a node takes over besides its voxels and children. */
+function copyPlace(from: SceneNode, to: SceneNode): void {
+  to.transform = from.transform;
+  to.layer = from.layer;
+  if (from.pivot) to.pivot = from.pivot;
+}
+
+/** A deep copy of a node with new ids, detached. Its animation comes along. */
 export function cloneNode(scene: Scene, node: SceneNode): SceneNode {
   if (node.kind === 'object') {
-    const volume = new VoxelVolume();
-    for (const [key, chunk] of node.volume.chunks()) volume.putChunk(key, chunk.clone());
-    volume.takeMeshDirty();
-    const copy: VoxelObject = scene.createObject(node.name, volume);
-    copy.transform = node.transform;
+    // Frames sharing one volume keep sharing one in the copy.
+    const volumes = new Map<VoxelVolume, VoxelVolume>();
+    const own = (v: VoxelVolume) => {
+      let copy = volumes.get(v);
+      if (!copy) volumes.set(v, (copy = cloneVolume(v)));
+      return copy;
+    };
+    const copy: VoxelObject = scene.createObject(node.name, own(node.volume));
+    copyPlace(node, copy);
+    if (node.keys) copy.keys = copyKeys(node.keys, own);
     copy.hidden = node.hidden;
     copy.locked = node.locked;
-    copy.layer = node.layer;
     if (node.program) copy.program = JSON.parse(JSON.stringify(node.program));
     return copy;
   }
   const copy = scene.createGroup(node.name);
-  copy.transform = node.transform;
+  copyPlace(node, copy);
+  if (node.keys) copy.keys = copyKeys(node.keys, (v) => v);
   copy.hidden = node.hidden;
   copy.locked = node.locked;
-  copy.layer = node.layer;
   for (const child of node.children) scene.attach(cloneNode(scene, child), copy);
   return copy;
+}
+
+function copyKeys(k: AnimationKeys, volume: (v: VoxelVolume) => VoxelVolume): AnimationKeys {
+  return {
+    transforms: new Map(k.transforms),
+    volumes: new Map([...k.volumes].map(([f, v]) => [f, volume(v)])),
+  };
 }
 
 /** Copies of nodes, each right after its original. Returns the copies. */
@@ -387,21 +457,17 @@ export function worldBounds(nodes: readonly SceneNode[]): Box | null {
     }
     const b = node.volume.getBounds();
     if (!b) return;
-    const t = worldTransform(node);
-    const p = cellToWorld(t, b.minX, b.minY, b.minZ);
-    const q = cellToWorld(t, b.maxX, b.maxY, b.maxZ);
-    const lo = [Math.min(p[0], q[0]), Math.min(p[1], q[1]), Math.min(p[2], q[2])] as const;
-    const hi = [Math.max(p[0], q[0]), Math.max(p[1], q[1]), Math.max(p[2], q[2])] as const;
+    const w = boxToWorld(worldTransform(node), b);
     box = box
       ? {
-          minX: Math.min(box.minX, lo[0]),
-          minY: Math.min(box.minY, lo[1]),
-          minZ: Math.min(box.minZ, lo[2]),
-          maxX: Math.max(box.maxX, hi[0]),
-          maxY: Math.max(box.maxY, hi[1]),
-          maxZ: Math.max(box.maxZ, hi[2]),
+          minX: Math.min(box.minX, w.minX),
+          minY: Math.min(box.minY, w.minY),
+          minZ: Math.min(box.minZ, w.minZ),
+          maxX: Math.max(box.maxX, w.maxX),
+          maxY: Math.max(box.maxY, w.maxY),
+          maxZ: Math.max(box.maxZ, w.maxZ),
         }
-      : { minX: lo[0], minY: lo[1], minZ: lo[2], maxX: hi[0], maxY: hi[1], maxZ: hi[2] };
+      : w;
   };
   for (const node of nodes) add(node);
   return box;
@@ -421,16 +487,164 @@ export function transformNodes(
   const items = topmost(nodes).filter((n) => n.parent && !isLocked(n));
   if (items.length === 0) return;
   const before = items.map((n) => n.transform);
-  const after = items.map((n) => {
-    const world = composeTransform(by, worldTransform(n));
-    return composeTransform(invertTransform(worldTransform(n.parent!)), world);
-  });
+  const after = items.map((n) =>
+    placeIn(worldTransform(n.parent!), composeTransform(by, worldTransform(n))),
+  );
   doc.history.execute(new TransformCommand(label, items, before, after), { merge });
 }
 
 /**
- * Turns or mirrors nodes about the centre of their joint bounds, so they stay in place. An odd
- * box size against an even one rounds the centre down to the grid.
+ * The world point a set of nodes turns about: the pivot of a single node that has one of its own,
+ * else the middle of their joint bounds.
+ */
+export function turnCentre(nodes: readonly SceneNode[]): [number, number, number] | null {
+  if (nodes.length === 1 && nodes[0]!.pivot) return worldPivot(nodes[0]!);
+  const min = [Infinity, Infinity, Infinity];
+  const max = [-Infinity, -Infinity, -Infinity];
+  const add = (node: SceneNode) => {
+    if (node.kind === 'group') return node.children.forEach(add);
+    const b = node.volume.getBounds();
+    if (!b) return;
+    // Points, not cells: rounding a turned box outwards would move its middle.
+    const w = boxCorners(worldTransform(node), b);
+    for (let a = 0; a < 3; a++) {
+      min[a] = Math.min(min[a]!, w.min[a]!);
+      max[a] = Math.max(max[a]!, w.max[a]!);
+    }
+  };
+  nodes.forEach(add);
+  if (min[0] === Infinity) return null;
+  return [0, 1, 2].map((a) => (min[a]! + max[a]!) / 2) as [number, number, number];
+}
+
+/**
+ * Turns nodes freely about a world point, as one step. `from` is where they stood in the world
+ * before a drag began: every update of the drag turns them from there, so nothing adds up. The
+ * voxels stay as they are; a turn that lands on quarters puts the node back on the grid.
+ */
+export function turnNodes(
+  doc: VoxelDocument,
+  nodes: readonly SceneNode[],
+  turn: Quat,
+  about: readonly number[],
+  label: string,
+  o: { merge?: boolean; from?: ReadonlyMap<SceneNode, Transform> } = {},
+): void {
+  const items = topmost(nodes).filter((n) => n.parent && !isLocked(n));
+  if (items.length === 0) return;
+  const before = items.map((n) => n.transform);
+  const after = items.map((n) =>
+    placeIn(worldTransform(n.parent!), turnAbout(o.from?.get(n) ?? worldTransform(n), turn, about)),
+  );
+  doc.history.execute(new TransformCommand(label, items, before, after), {
+    merge: o.merge === true,
+  });
+}
+
+/** Sets a node's own turn (mirroring kept) about its turning point: numbers typed in a panel. */
+export function setTurn(doc: VoxelDocument, node: SceneNode, turn: Quat, merge = false): void {
+  const centre = turnCentre([node]);
+  if (!centre || !node.parent) return;
+  const world = worldTransform(node.parent);
+  const by = multiplyQuat(turn, invertQuat(turnOf(node.transform).turn));
+  const after = settleTransform(
+    turnAbout(node.transform, by, worldToLocal(world, ...centre)),
+    true,
+  );
+  if (isLocked(node) || sameTransform(after, node.transform)) return;
+  doc.history.execute(new TransformCommand('Turn object', [node], [node.transform], [after]), {
+    merge,
+  });
+}
+
+/**
+ * Makes free turns into voxels: every turned object among the nodes gets voxels of its own,
+ * resampled where it stands, and goes back on the grid with the groups around it. For editing
+ * straight again, and for MagicaVoxel, which has no free turns. Null when nothing is turned.
+ */
+export function bakeTurns(nodes: readonly SceneNode[]): Command | null {
+  const still = (n: SceneNode) => !n.keys?.transforms.size && !n.keys?.volumes.size;
+  const objects: VoxelObject[] = [];
+  const groups: SceneNode[] = [];
+  const visit = (n: SceneNode) => {
+    if (n.kind === 'object') objects.push(n);
+    else {
+      if (n.transform.turn && still(n)) groups.push(n);
+      n.children.forEach(visit);
+    }
+  };
+  topmost(nodes).forEach(visit);
+  const turned = objects.filter((o) => still(o) && !isOnGrid(worldTransform(o)));
+  // Everything under a group that turns back keeps its place, on the grid or not.
+  const worlds = new Map(objects.map((o) => [o, worldTransform(o)]));
+  const changed = objects.filter((o) => turned.includes(o) || groups.some((g) => isInside(o, g)));
+  if (turned.length === 0 && groups.length === 0) return null;
+  const parts: Command[] = [];
+  const straight = new Map<SceneNode, Transform>();
+  for (const g of groups) straight.set(g, nearestOnGrid(g.transform, pivotOf(g)));
+  const worldNow = (n: SceneNode | null): Transform =>
+    n?.parent
+      ? composeTransform(worldNow(n.parent), straight.get(n) ?? n.transform)
+      : IDENTITY_TRANSFORM;
+  const items: SceneNode[] = [...groups];
+  const after = groups.map((g) => straight.get(g)!);
+  for (const o of changed) {
+    const world = worlds.get(o)!;
+    const at = nearestOnGrid(world, pivotOf(o));
+    items.push(o);
+    after.push(placeIn(worldNow(o.parent), turned.includes(o) ? at : world));
+    if (turned.includes(o))
+      parts.push(new VolumeCommand('Turn into voxels', o, placedVolume(o.volume, world, at)));
+  }
+  parts.push(
+    new TransformCommand(
+      'Turn into voxels',
+      items,
+      items.map((n) => n.transform),
+      after,
+    ),
+  );
+  return new CompositeCommand('Turn into voxels', parts);
+}
+
+/** Gives an object other voxels; its selection, which was of the old ones, is dropped. */
+class VolumeCommand implements Command {
+  readonly bytes: number;
+  private readonly before: VoxelVolume;
+  private readonly selected: SelectionMask;
+
+  constructor(
+    readonly label: string,
+    private readonly object: VoxelObject,
+    private readonly after: VoxelVolume,
+  ) {
+    this.before = object.volume;
+    this.selected = object.selection.clone();
+    this.bytes = 64 + after.voxelCount * 4;
+  }
+
+  apply(doc: VoxelDocument): void {
+    this.put(doc, this.after, new SelectionMask());
+  }
+
+  revert(doc: VoxelDocument): void {
+    this.put(doc, this.before, this.selected);
+  }
+
+  private put(doc: VoxelDocument, volume: VoxelVolume, selection: SelectionMask): void {
+    (this.object as { volume: VoxelVolume }).volume = volume;
+    this.object.selection.clear();
+    for (const key of selection.chunkKeys())
+      this.object.selection.putChunk(key, selection.getChunk(key)!.slice());
+    doc.notify('scene');
+    doc.notifySelection(this.object);
+  }
+}
+
+/**
+ * Turns or mirrors nodes about their turning point (the centre of their joint bounds, or a single
+ * node's own pivot), so they stay in place. An odd box size against an even one rounds the centre
+ * down to the grid.
  */
 export function orientNodes(
   doc: VoxelDocument,
@@ -439,10 +653,17 @@ export function orientNodes(
   label: string,
   merge = false,
 ): void {
-  const box = worldBounds(nodes);
-  if (!box) return;
+  const centre = turnCentre(nodes);
+  if (!centre) return;
+  if (topmost(nodes).some((n) => !isOnGrid(worldTransform(n)))) {
+    // Off the grid there is nothing to round to.
+    const [x, y, z] = applyOrientation(orientation, ...centre);
+    const by = { x: centre[0] - x, y: centre[1] - y, z: centre[2] - z, orientation };
+    transformNodes(doc, nodes, by, label, merge);
+    return;
+  }
   // Doubled centre keeps the arithmetic in integers.
-  const c2 = [box.minX + box.maxX + 1, box.minY + box.maxY + 1, box.minZ + box.maxZ + 1] as const;
+  const c2 = centre.map((v) => Math.round(v * 2)) as [number, number, number];
   const r = applyOrientation(orientation, c2[0], c2[1], c2[2]);
   const by: Transform = {
     x: Math.floor((c2[0] - r[0]) / 2),
@@ -544,8 +765,8 @@ export function linkedCopiesOf(doc: VoxelDocument, objects: readonly VoxelObject
   const parts: Command[] = [];
   for (const o of [...items].reverse()) {
     const copy = doc.scene.createObject(o.name, o.volume);
-    copy.transform = o.transform;
-    copy.layer = o.layer;
+    copyPlace(o, copy);
+    if (o.keys) copy.keys = copyKeys(o.keys, (v) => v);
     copies.unshift(copy);
     const parent = o.parent!;
     parts.push(new InsertNodeCommand('Linked copy', copy, parent, parent.children.indexOf(o) + 1));

@@ -30,7 +30,9 @@ import {
   voxNodeExtras,
 } from './vox-extras';
 import { layerIdFor, writeLayers } from './vox-layers';
+import { MOTION_KEY, writeMotion } from './vox-motion';
 import { writeNotes } from './vox-notes';
+import { middleOf, PLACE_KEY, splitPlace, writePlaceNote } from './vox-place';
 import { PROGRAM_KEY, writeProgram } from './vox-program';
 import { orderFromImap, shownFrame } from './vox-read';
 
@@ -71,6 +73,8 @@ interface PlacedModel {
   origin: Vec3i;
   size: Vec3i;
 }
+
+type SplitPlace = ReturnType<typeof splitPlace>;
 
 class VoxWriter {
   private readonly extras: VoxDocumentExtras | undefined;
@@ -147,10 +151,14 @@ class VoxWriter {
     const extras = this.extras;
     const rootTrnId = this.nextId++;
     const rootGrpId = this.nextId++;
+    const rootAttrs = dictCopy(extras?.rootTransform?.attrs);
+    const motion = writeMotion(this.doc);
+    if (motion) rootAttrs.set(MOTION_KEY, motion);
+    else rootAttrs.delete(MOTION_KEY);
     const rootTrn: TransformChunk = {
       id: 'nTRN',
       nodeId: rootTrnId,
-      attrs: dictCopy(extras?.rootTransform?.attrs),
+      attrs: rootAttrs,
       childId: rootGrpId,
       reservedId: extras?.rootTransform?.reservedId ?? -1,
       layerId: extras?.rootTransform?.layerId ?? -1,
@@ -178,11 +186,11 @@ class VoxWriter {
     if (node.kind === 'group') {
       const trnId = this.nextId++;
       const grpId = this.nextId++;
-      const { rotation, t } = transformToVox(local);
+      const still = splitPlace(local);
       const keyed = node.keys?.transforms.size
-        ? new Map([...node.keys.transforms].map(([f, k]) => [f, transformToVox(toLocal(k))]))
+        ? new Map([...node.keys.transforms].map(([f, k]) => [f, splitPlace(toLocal(k))]))
         : null;
-      this.graph.push(this.transformChunk(trnId, grpId, node, extras, rotation, t, -1, keyed));
+      this.graph.push(this.transformChunk(trnId, grpId, node, extras, still, [0, 0, 0], -1, keyed));
       const group: GroupChunk = {
         id: 'nGRP',
         nodeId: grpId,
@@ -209,19 +217,18 @@ class VoxWriter {
       const piece = pieces[0]!;
       const trnId = this.nextId++;
       const shpId = this.nextId++;
-      const { rotation, t } = transformToVox(local, {
-        origin: piece.origin,
-        pivot: modelPivot(piece.size),
-      });
-      this.graph.push(this.transformChunk(trnId, shpId, object, extras, rotation, t, 0));
+      const shape = { origin: piece.origin, pivot: modelPivot(piece.size) };
+      const still = splitPlace(local, shape);
+      this.graph.push(this.transformChunk(trnId, shpId, object, extras, still, middleOf(shape), 0));
       this.graph.push(this.shapeChunk(shpId, piece.index, extras));
       return trnId;
     }
     // Bigger than a .vox model: a group of pieces at their places, nothing lost.
     const trnId = this.nextId++;
     const grpId = this.nextId++;
-    const { rotation, t } = transformToVox(local);
-    this.graph.push(this.transformChunk(trnId, grpId, object, extras, rotation, t, 0));
+    this.graph.push(
+      this.transformChunk(trnId, grpId, object, extras, splitPlace(local), [0, 0, 0], 0),
+    );
     const group: GroupChunk = { id: 'nGRP', nodeId: grpId, attrs: new Map(), children: [] };
     this.graph.push(group);
     for (const piece of pieces) {
@@ -256,10 +263,10 @@ class VoxWriter {
     childId: number,
     node: SceneNode,
     extras: VoxNodeExtras | undefined,
-    rotation: number,
-    t: Vec3i,
+    still: SplitPlace,
+    middle: Vec3i,
     layer: number,
-    keyed: Map<number, { rotation: number; t: Vec3i }> | null = null,
+    keyed: Map<number, SplitPlace> | null = null,
   ): TransformChunk {
     const attrs = dictCopy(extras?.transform.attrs);
     if (extras?.madeUpName !== node.name) attrs.set('_name', node.name);
@@ -269,6 +276,11 @@ class VoxWriter {
     if (node.kind === 'object' && node.program)
       attrs.set(PROGRAM_KEY, writeProgram(node, node.program));
     else attrs.delete(PROGRAM_KEY);
+    const places = keyed?.size ? keyed : new Map([[0, still]]);
+    const note = writePlaceNote(node, middle, new Map([...places].map(([f, p]) => [f, p.rest])));
+    if (note) attrs.set(PLACE_KEY, note);
+    else attrs.delete(PLACE_KEY);
+    const { rotation, t } = still;
     let frames: VoxDict[];
     if (keyed && keyed.size > 0) {
       // Animated: a frame per placement key, keeping what else the file had on that frame.
@@ -333,13 +345,13 @@ class VoxWriter {
     }
     const shape = { origin: piece.origin, pivot };
     const keyed = keys.transforms.size
-      ? new Map([...keys.transforms].map(([f, k]) => [f, transformToVox(toLocal(k), shape)]))
+      ? new Map([...keys.transforms].map(([f, k]) => [f, splitPlace(toLocal(k), shape)]))
       : null;
-    const still = transformToVox(toLocal(keyAt(keys.transforms, 0) ?? object.transform), shape);
+    const still = splitPlace(toLocal(keyAt(keys.transforms, 0) ?? object.transform), shape);
     const trnId = this.nextId++;
     const shpId = this.nextId++;
     this.graph.push(
-      this.transformChunk(trnId, shpId, object, extras, still.rotation, still.t, 0, keyed),
+      this.transformChunk(trnId, shpId, object, extras, still, middleOf(shape), 0, keyed),
     );
     if (models.length === 0) {
       this.graph.push(this.shapeChunk(shpId, piece.index, extras));

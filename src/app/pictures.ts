@@ -1,7 +1,6 @@
-import { CHUNK_SIZE, CHUNK_VOLUME, indexX, indexY, indexZ, keyX, keyY, keyZ } from '../core/coords';
 import type { Picture, PlaneFacing } from '../core/image-voxels';
+import { forEachPlacedVoxel } from '../core/resample';
 import { type VoxelObject, worldTransform } from '../core/scene';
-import { cellToWorld } from '../core/transform';
 import { VoxelVolume } from '../core/volume';
 
 /**
@@ -97,22 +96,8 @@ export async function readPicture(file: Blob, maxSide: number): Promise<Picture>
 /** Objects together in world cells, as one volume: the scene to slice. */
 export function worldVolume(objects: readonly VoxelObject[]): VoxelVolume {
   const out = new VoxelVolume();
-  const dense = new Uint16Array(CHUNK_VOLUME);
-  for (const o of objects) {
-    const t = worldTransform(o);
-    for (const [key, chunk] of o.volume.chunks()) {
-      chunk.decodeInto(dense);
-      const ox = keyX(key) * CHUNK_SIZE;
-      const oy = keyY(key) * CHUNK_SIZE;
-      const oz = keyZ(key) * CHUNK_SIZE;
-      for (let i = 0; i < CHUNK_VOLUME; i++) {
-        const id = dense[i]!;
-        if (!id) continue;
-        const [x, y, z] = cellToWorld(t, ox + indexX(i), oy + indexY(i), oz + indexZ(i));
-        out.set(x, y, z, id);
-      }
-    }
-  }
+  for (const o of objects)
+    forEachPlacedVoxel(o.volume, worldTransform(o), null, (x, y, z, id) => out.set(x, y, z, id));
   return out;
 }
 

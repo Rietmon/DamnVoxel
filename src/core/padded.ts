@@ -63,6 +63,14 @@ function clipPadded(out: Uint16Array, origin: readonly number[], clip: LocalClip
   const a = clip.axis;
   const u = (a + 1) % 3;
   const v = (a + 2) % 3;
+  if (clip.plane) {
+    for (let z = -1; z <= CHUNK_SIZE; z++)
+      for (let y = -1; y <= CHUNK_SIZE; y++)
+        for (let x = -1; x <= CHUNK_SIZE; x++)
+          if (isClipped(clip, origin[0]! + x, origin[1]! + y, origin[2]! + z))
+            out[paddedIndex(x, y, z)] = 0;
+    return;
+  }
   const at = [0, 0, 0];
   for (let i = -1; i <= CHUNK_SIZE; i++) {
     at[a] = origin[a]! + i;

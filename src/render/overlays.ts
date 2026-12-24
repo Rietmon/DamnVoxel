@@ -1,5 +1,5 @@
-import { applyOrientation } from '../core/orientation';
 import type { Transform } from '../core/scene';
+import { boxCorners, localToWorld, worldToLocal } from '../core/transform';
 import type { Box } from '../core/volume';
 import type { Camera } from './camera';
 import type { LineBatch } from './lines';
@@ -14,19 +14,32 @@ export const AXIS_COLORS: readonly (readonly number[])[] = [
 
 /** World-space corners of an object-local voxel box under a transform. */
 export function worldBox(box: Box, t: Transform): { min: Vec3; max: Vec3 } {
-  const min: Vec3 = [Infinity, Infinity, Infinity];
-  const max: Vec3 = [-Infinity, -Infinity, -Infinity];
-  for (const x of [box.minX, box.maxX + 1])
-    for (const y of [box.minY, box.maxY + 1])
-      for (const z of [box.minZ, box.maxZ + 1]) {
-        const p = applyOrientation(t.orientation, x, y, z);
-        for (let i = 0; i < 3; i++) {
-          const v = p[i]! + (i === 0 ? t.x : i === 1 ? t.y : t.z);
-          min[i] = Math.min(min[i]!, v);
-          max[i] = Math.max(max[i]!, v);
-        }
-      }
-  return { min, max };
+  return boxCorners(t, box);
+}
+
+/** Edges of an object-local voxel box where they are in the world, turned with the object. */
+export function addLocalBox(
+  batch: LineBatch,
+  box: Box,
+  t: Transform,
+  color: readonly number[],
+  width: number,
+): void {
+  if (!t.turn) {
+    const { min, max } = worldBox(box, t);
+    batch.addBox(min, max, color, width);
+    return;
+  }
+  const corner = (i: number): Vec3 =>
+    localToWorld(
+      t,
+      i & 1 ? box.maxX + 1 : box.minX,
+      i & 2 ? box.maxY + 1 : box.minY,
+      i & 4 ? box.maxZ + 1 : box.minZ,
+    );
+  for (let i = 0; i < 8; i++)
+    for (const bit of [1, 2, 4])
+      if (!(i & bit)) batch.add(corner(i), corner(i | bit), color, width);
 }
 
 /** X and Z axes along the floor and a short Y axis up from the origin. */
@@ -107,6 +120,35 @@ export function addRuler(
   return labels;
 }
 
+/**
+ * The measuring box of a freely turned object: its own box, turned with it, and its size in
+ * voxels on the three edges that meet at the lowest corner nearest to the camera.
+ */
+export function addTurnedRuler(
+  batch: LineBatch,
+  camera: Camera,
+  box: Box,
+  t: Transform,
+  ink: readonly [number, number, number] = [1, 1, 1],
+): RulerLabel[] {
+  addLocalBox(batch, box, t, [...ink, 0.55], 1.25);
+  const lo = [box.minX, box.minY, box.minZ];
+  const hi = [box.maxX + 1, box.maxY + 1, box.maxZ + 1];
+  const eye = worldToLocal(t, ...camera.eye());
+  const corner = lo.map((v, a) => (eye[a]! >= (v + hi[a]!) / 2 ? hi[a]! : v));
+  // Down in the picture, where the labels do not cover the object.
+  corner[1] = lo[1]!;
+  const labels: RulerLabel[] = [];
+  for (const axis of [0, 1, 2] as const) {
+    const p = [...corner] as Vec3;
+    p[axis] = (lo[axis]! + hi[axis]!) / 2;
+    const s = camera.project(localToWorld(t, ...p));
+    if (s[2] >= -1 && s[2] <= 1)
+      labels.push({ x: s[0], y: s[1], text: String(hi[axis]! - lo[axis]!), axis });
+  }
+  return labels;
+}
+
 /** Outline of one voxel face, nudged off the surface along its normal so it never flickers. */
 export function addFaceOutline(
   batch: LineBatch,
@@ -129,8 +171,7 @@ export function addFaceOutline(
     p[axis] = plane;
     p[u] = base[u]! + du;
     p[v] = base[v]! + dv;
-    const o = applyOrientation(t.orientation, p[0]!, p[1]!, p[2]!);
-    return [o[0] + t.x, o[1] + t.y, o[2] + t.z];
+    return localToWorld(t, p[0]!, p[1]!, p[2]!);
   };
   const c = [corner(0, 0), corner(1, 0), corner(1, 1), corner(0, 1)];
   for (let i = 0; i < 4; i++) batch.add(c[i]!, c[(i + 1) % 4]!, color, width);

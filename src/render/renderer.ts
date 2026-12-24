@@ -1,9 +1,9 @@
 import { CHUNK_SIZE, keyX, keyY, keyZ } from '../core/coords';
-import { applyOrientation, orientationMatrix } from '../core/orientation';
 import type { Palette } from '../core/palette';
 import { isHidden, type Transform, type VoxelObject, worldTransform } from '../core/scene';
-import { sliceClip, sliceKey, type WorldSlice } from '../core/slice';
+import { clipKey, sliceClip, sliceKey, type WorldSlice } from '../core/slice';
 import type { GhostMode } from '../core/tools/tool';
+import { boxCorners, dirToWorld, localToWorld } from '../core/transform';
 import type { VoxelVolume } from '../core/volume';
 import type { Camera } from './camera';
 import { ChunkMeshStore } from './chunk-meshes';
@@ -109,9 +109,8 @@ const GRID_MAJOR = 8;
 
 /** Column-major model matrix of an object transform. */
 export function modelMatrix(t: Transform, out: Mat4 = mat4()): Mat4 {
-  const m = orientationMatrix(t.orientation);
   out.fill(0);
-  for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) out[c * 4 + r] = m[r * 3 + c]!;
+  for (let c = 0; c < 3; c++) out.set(dirToWorld(t, +(c === 0), +(c === 1), +(c === 2)), c * 4);
   out[12] = t.x;
   out[13] = t.y;
   out[14] = t.z;
@@ -367,7 +366,7 @@ export class Renderer {
   private refreshClips(): void {
     for (const object of [...this.objects, ...this.managed]) {
       const clip = this.scheduler.clipFor(object);
-      const key = clip ? `${clip.axis},${clip.sign},${clip.limit}` : '';
+      const key = clipKey(clip);
       if ((this.clipKeys.get(object) ?? '') === key) continue;
       this.clipKeys.set(object, key);
       this.scheduler.invalidate(object, object.volume.chunkKeys(), this.managed.has(object));
@@ -389,13 +388,13 @@ export class Renderer {
     const half = CHUNK_SIZE / 2;
     this.scheduler.update(budgetMs, (object, key) => {
       const t = worldTransform(object);
-      const [x, y, z] = applyOrientation(
-        t.orientation,
+      const [x, y, z] = localToWorld(
+        t,
         keyX(key) * CHUNK_SIZE + half,
         keyY(key) * CHUNK_SIZE + half,
         keyZ(key) * CHUNK_SIZE + half,
       );
-      return (x + t.x - tx) ** 2 + (y + t.y - ty) ** 2 + (z + t.z - tz) ** 2;
+      return (x - tx) ** 2 + (y - ty) ** 2 + (z - tz) ** 2;
     });
   }
 
@@ -523,25 +522,15 @@ export class Renderer {
       gl.frontFace(isMirrored(this.model) ? gl.CW : gl.CCW);
       for (const mesh of meshes.values()) {
         const [ox, oy, oz] = mesh.origin;
-        // An axis-aligned orientation maps the chunk box onto a box spanned by its two corners.
-        const a = applyOrientation(t.orientation, ox, oy, oz);
-        const b = applyOrientation(
-          t.orientation,
-          ox + CHUNK_SIZE,
-          oy + CHUNK_SIZE,
-          oz + CHUNK_SIZE,
-        );
-        if (
-          !boxInFrustum(
-            this.frustum,
-            Math.min(a[0], b[0]) + t.x,
-            Math.min(a[1], b[1]) + t.y,
-            Math.min(a[2], b[2]) + t.z,
-            Math.max(a[0], b[0]) + t.x,
-            Math.max(a[1], b[1]) + t.y,
-            Math.max(a[2], b[2]) + t.z,
-          )
-        ) {
+        const { min, max } = boxCorners(t, {
+          minX: ox,
+          minY: oy,
+          minZ: oz,
+          maxX: ox + CHUNK_SIZE - 1,
+          maxY: oy + CHUNK_SIZE - 1,
+          maxZ: oz + CHUNK_SIZE - 1,
+        });
+        if (!boxInFrustum(this.frustum, ...min, ...max)) {
           stats.culled++;
           continue;
         }

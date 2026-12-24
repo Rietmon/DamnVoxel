@@ -1,7 +1,8 @@
 import type { VoxelDocument } from '../core/document';
 import { quarterTurn } from '../core/orientation';
-import { isLocked, type SceneNode } from '../core/scene';
-import { orientNodes, transformNodes, worldBounds } from '../core/scene-edit';
+import { isLocked, type SceneNode, type Transform, worldTransform } from '../core/scene';
+import { orientNodes, transformNodes, turnCentre, turnNodes } from '../core/scene-edit';
+import { axisTurn } from '../core/turn';
 import type { ToolPointerEvent } from '../input/types';
 import type { Camera, Ray } from '../render/camera';
 import type { LineBatch } from '../render/lines';
@@ -84,13 +85,8 @@ export interface GizmoFrame {
 }
 
 export function gizmoFrame(camera: Camera, nodes: readonly SceneNode[]): GizmoFrame | null {
-  const box = worldBounds(nodes);
-  if (!box) return null;
-  const origin: Vec3 = [
-    (box.minX + box.maxX + 1) / 2,
-    (box.minY + box.maxY + 1) / 2,
-    (box.minZ + box.maxZ + 1) / 2,
-  ];
+  const origin = turnCentre(nodes);
+  if (!origin) return null;
   const upp = unitsPerPixel(camera, origin);
   return { origin, length: AXIS_PX * upp, radius: RING_PX * upp };
 }
@@ -149,17 +145,20 @@ interface Drag {
   readonly origin: Vec3;
   /** Axis: start parameter. Centre: start point on the plane. Ring: last angle. */
   start: number | Vec3;
-  /** Whole voxels moved so far (axis, centre) or quarter turns made (ring). */
+  /** Whole voxels moved so far (axis, centre) or steps turned (ring). */
   applied: Vec3 | number;
   /** Ring: angle turned so far, unwrapped. */
   angle: number;
+  /** Ring: degrees per step, and where the nodes stood when the drag began. */
+  readonly step: number;
+  readonly from: ReadonlyMap<SceneNode, Transform>;
   readonly normal: Vec3;
 }
 
 /**
  * Moves and turns scene nodes: arrows move along an axis by whole voxels, the centre moves in
- * the floor plane, rings turn by quarter turns once dragged past 45°. One gesture is one step
- * of history.
+ * the floor plane, rings turn by the step of the settings about the nodes' pivot: quarter turns
+ * keep to the voxel grid, smaller ones turn the nodes freely. One gesture is one step of history.
  */
 export class ObjectGizmo {
   hovered: GizmoHandle | null = null;
@@ -169,6 +168,7 @@ export class ObjectGizmo {
     private readonly doc: () => VoxelDocument,
     private readonly camera: Camera,
     private readonly targets: () => SceneNode[],
+    private readonly turnStep: () => number = () => 90,
   ) {}
 
   get dragging(): boolean {
@@ -235,6 +235,8 @@ export class ObjectGizmo {
       start,
       applied: handle.kind === 'ring' ? 0 : [0, 0, 0],
       angle: 0,
+      step: this.turnStep(),
+      from: new Map(nodes.map((n) => [n, worldTransform(n)])),
       normal,
     };
     this.hovered = handle;
@@ -261,8 +263,24 @@ export class ObjectGizmo {
       else if (delta < -Math.PI) delta += Math.PI * 2;
       drag.start = angle;
       drag.angle += delta;
-      const turns = Math.round(drag.angle / (Math.PI / 2));
+      const turns = Math.round((drag.angle * 180) / Math.PI / drag.step);
       const applied = drag.applied as number;
+      if (drag.step !== 90) {
+        if (turns === applied) return;
+        turnNodes(
+          doc,
+          drag.nodes,
+          axisTurn(handle.axis, turns * drag.step),
+          drag.origin,
+          TURN_LABEL,
+          {
+            merge: true,
+            from: drag.from,
+          },
+        );
+        drag.applied = turns;
+        return;
+      }
       for (let i = applied; i < turns; i++)
         orientNodes(doc, drag.nodes, quarterTurn(handle.axis), TURN_LABEL, true);
       for (let i = applied; i > turns; i--)

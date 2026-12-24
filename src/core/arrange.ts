@@ -1,21 +1,13 @@
 import type { VoxelDocument } from './document';
-import type { Command } from './history';
-import { applyOrientation } from './orientation';
-import {
-  isLocked,
-  type SceneNode,
-  type Transform,
-  type VoxelObject,
-  worldTransform,
-} from './scene';
+import { type Point, pivotOf, SetPivotCommand } from './pivot';
+import { isLocked, type SceneNode, type Transform, worldTransform } from './scene';
 import { TransformCommand, topmost, worldBounds } from './scene-edit';
-import { composeTransform, invertTransform } from './transform';
+import { composeTransform, localToWorld, placeIn, worldToLocal } from './transform';
 import type { Box } from './volume';
-import { VoxelVolume } from './volume';
 
 /**
- * Arranging objects: align to the edited object, put on the
- * ground, place by numbers, and move an object's origin without moving it in the world.
+ * Arranging objects: align to the edited object, put on the ground, place by numbers, and choose
+ * the pivot a node turns about.
  */
 
 export type AlignEdge = 'min' | 'center' | 'max';
@@ -45,8 +37,7 @@ function moveBy(
   const before = nodes.map((n) => n.transform);
   const after = items.map(({ node, d }): Transform => {
     const by: Transform = { x: d[0], y: d[1], z: d[2], orientation: 0 };
-    const world = composeTransform(by, worldTransform(node));
-    return composeTransform(invertTransform(worldTransform(node.parent!)), world);
+    return placeIn(worldTransform(node.parent!), composeTransform(by, worldTransform(node)));
   });
   doc.history.execute(new TransformCommand(label, nodes, before, after));
   return true;
@@ -106,8 +97,7 @@ export function placeNode(
   const d = at - low(b, axis);
   if (d === 0) return;
   const by: Transform = { ...{ x: 0, y: 0, z: 0 }, ...vec(along(axis, d)), orientation: 0 };
-  const world = composeTransform(by, worldTransform(node));
-  const after = composeTransform(invertTransform(worldTransform(node.parent)), world);
+  const after = placeIn(worldTransform(node.parent), composeTransform(by, worldTransform(node)));
   doc.history.execute(new TransformCommand('Position', [node], [node.transform], [after]), {
     merge,
   });
@@ -115,69 +105,44 @@ export function placeNode(
 
 const vec = (d: [number, number, number]) => ({ x: d[0], y: d[1], z: d[2] });
 
-export type OriginPlace = 'bottom' | 'center';
+export type PivotPlace = 'bottom' | 'center' | 'selection';
 
-/** The local cell that becomes an object's origin: the bottom middle or the middle of its voxels. */
-export function originOffset(
-  object: VoxelObject,
-  place: OriginPlace,
-): [number, number, number] | null {
-  const b = object.volume.getBounds();
-  if (!b) return null;
+/** The world point halfway between two corners of a box, or the middle of its underside. */
+function boxPoint(b: Box, bottom: boolean): [number, number, number] {
   return [
-    Math.floor((b.minX + b.maxX + 1) / 2),
-    place === 'bottom' ? b.minY : Math.floor((b.minY + b.maxY + 1) / 2),
-    Math.floor((b.minZ + b.maxZ + 1) / 2),
+    (b.minX + b.maxX + 1) / 2,
+    bottom ? b.minY : (b.minY + b.maxY + 1) / 2,
+    (b.minZ + b.maxZ + 1) / 2,
   ];
 }
 
 /**
- * Moves an object's origin to a local cell: the voxels shift inside the object and its placement
- * shifts back, so nothing moves in the world; turns then go around the new origin.
+ * A node's pivot at the bottom middle or the middle of its voxels, or in the middle of its
+ * selected voxels (a joint is easiest to point at that way). In the node's own space, on half
+ * voxels; null when there is nothing to take it from.
  */
-export class SetOriginCommand implements Command {
-  readonly label = 'Object origin';
-  readonly bytes: number;
-  private readonly old: VoxelVolume;
-  private readonly moved = new VoxelVolume();
-  private readonly before: Transform;
-  private readonly after: Transform;
-
-  constructor(
-    private readonly object: VoxelObject,
-    offset: readonly [number, number, number],
-  ) {
-    const [dx, dy, dz] = offset;
-    this.old = object.volume;
-    const b = object.volume.getBounds();
-    if (b) {
-      for (let z = b.minZ; z <= b.maxZ; z++)
-        for (let y = b.minY; y <= b.maxY; y++)
-          for (let x = b.minX; x <= b.maxX; x++) {
-            const c = object.volume.get(x, y, z);
-            if (c) this.moved.set(x - dx, y - dy, z - dz, c);
-          }
-    }
-    this.moved.takeMeshDirty();
-    const t = object.transform;
-    // Shifting the voxels by −offset is undone by moving the placement by the turned offset.
-    const [tx, ty, tz] = applyOrientation(t.orientation, dx, dy, dz);
-    this.before = t;
-    this.after = { ...t, x: t.x + tx, y: t.y + ty, z: t.z + tz };
-    this.bytes = 64 + this.moved.voxelCount * 8;
+export function pivotPlace(node: SceneNode, place: PivotPlace): Point | null {
+  if (node.kind === 'object') {
+    const b = place === 'selection' ? node.selection.getBounds() : node.volume.getBounds();
+    return b && boxPoint(b, place === 'bottom');
   }
+  const b = place === 'selection' ? null : worldBounds([node]);
+  if (!b) return null;
+  const p = worldToLocal(worldTransform(node), ...boxPoint(b, place === 'bottom'));
+  return p.map((v) => Math.round(v * 2) / 2 || 0) as [number, number, number];
+}
 
-  apply(doc: VoxelDocument): void {
-    this.put(doc, this.moved, this.after);
-  }
-
-  revert(doc: VoxelDocument): void {
-    this.put(doc, this.old, this.before);
-  }
-
-  private put(doc: VoxelDocument, volume: VoxelVolume, transform: Transform): void {
-    (this.object as { volume: VoxelVolume }).volume = volume;
-    this.object.transform = transform;
-    doc.notify('scene');
-  }
+/** Puts a node's pivot at a world point, on half voxels of the node. */
+export function placePivot(
+  doc: VoxelDocument,
+  node: SceneNode,
+  axis: number,
+  at: number,
+  merge = false,
+): void {
+  const t = worldTransform(node);
+  const world = localToWorld(t, ...pivotOf(node));
+  world[axis] = at;
+  const p = worldToLocal(t, ...world).map((v) => Math.round(v * 2) / 2 || 0);
+  doc.history.execute(new SetPivotCommand(node, p as [number, number, number]), { merge });
 }

@@ -2,14 +2,15 @@ import {
   type AlignEdge,
   alignNodes,
   dropToGround,
-  type OriginPlace,
-  originOffset,
-  SetOriginCommand,
+  type PivotPlace,
+  pivotPlace,
 } from '../core/arrange';
 import { BOOLEAN_TITLES, type BooleanOp, booleanObjects, splitObject } from '../core/boolean';
-import { quarterTurn, reflection } from '../core/orientation';
+import { composeOrientation, quarterTurn, reflection } from '../core/orientation';
+import { SetPivotCommand } from '../core/pivot';
 import type { GroupNode, SceneNode, VoxelObject } from '../core/scene';
 import {
+  bakeTurns,
   duplicateNodes,
   groupNodes,
   InsertNodeCommand,
@@ -17,9 +18,11 @@ import {
   linkedCopiesOf,
   orientNodes,
   removeNodes,
+  setTurn,
   UnlinkCommand,
   ungroup,
 } from '../core/scene-edit';
+import { nearestOrientation, orientationTurn } from '../core/turn';
 import type { Action } from './actions';
 import type { Editor } from './editor';
 import { programSpecs } from './programs';
@@ -29,6 +32,10 @@ export function sceneActions(editor: Editor): Action[] {
   const scene = () => editor.doc.scene;
   const hasTargets = () => editor.sceneTargets().length > 0;
   const select = (nodes: SceneNode[]) => editor.selectNodes(nodes);
+  const turnedTargets = () => editor.sceneTargets().filter((n) => n.transform.turn);
+  /** The quarter turns closest to how a node stands. */
+  const nearest = ({ transform: t }: SceneNode) =>
+    composeOrientation(nearestOrientation(t.turn!), t.orientation);
   /** Selected objects: the edited one (or the first) is the target, the others the tools. */
   const operands = () => {
     const objects = editor.sceneTargets().filter((n): n is VoxelObject => n.kind === 'object');
@@ -166,21 +173,28 @@ export function sceneActions(editor: Editor): Action[] {
       },
       enabled: hasTargets,
     },
-    ...(['bottom', 'center'] as OriginPlace[]).map(
+    ...(['bottom', 'center', 'selection'] as PivotPlace[]).map(
       (place): Action => ({
-        id: `scene.origin.${place}`,
+        id: `scene.pivot.${place}`,
         title:
-          place === 'bottom' ? 'Object origin at the bottom center' : 'Object origin at the center',
+          place === 'bottom'
+            ? 'Pivot at the bottom center'
+            : place === 'center'
+              ? 'Pivot at the center'
+              : 'Pivot at the selected voxels',
         group: 'Scene',
         run: () => {
-          for (const o of editor.sceneTargets()) {
-            if (o.kind !== 'object') continue;
-            const offset = originOffset(o, place);
-            if (offset?.some((v) => v !== 0))
-              editor.doc.history.execute(new SetOriginCommand(o, offset));
+          let any = false;
+          for (const n of editor.sceneTargets()) {
+            const at = pivotPlace(n, place);
+            if (!at) continue;
+            any = true;
+            editor.doc.history.execute(new SetPivotCommand(n, at));
           }
+          if (!any && place === 'selection')
+            editor.toast('Select the voxels of the joint first (in the Model mode)');
         },
-        enabled: () => editor.sceneTargets().some((n) => n.kind === 'object'),
+        enabled: hasTargets,
       }),
     ),
     {
@@ -259,10 +273,47 @@ export function sceneActions(editor: Editor): Action[] {
     },
     ...(
       [
-        ['object.turnY', 'Turn object around Y', quarterTurn(1)],
-        ['object.turnYBack', 'Turn object around Y back', quarterTurn(1, true)],
-        ['object.turnX', 'Turn object around X', quarterTurn(0)],
-        ['object.turnZ', 'Turn object around Z', quarterTurn(2)],
+        ['object.turnY', 'Turn object around Y', 1, false],
+        ['object.turnYBack', 'Turn object around Y back', 1, true],
+        ['object.turnX', 'Turn object around X', 0, false],
+        ['object.turnZ', 'Turn object around Z', 2, false],
+      ] as const
+    ).map(
+      ([id, title, axis, back]): Action => ({
+        id,
+        title,
+        group: 'Scene',
+        run: () => {
+          const nodes = editor.sceneTargets();
+          // The turn step is a setting of the Scene mode; elsewhere a turn is a quarter.
+          if (editor.mode.get() === 'scene') editor.sceneMode.turn(nodes, axis, back);
+          else orientNodes(editor.doc, nodes, quarterTurn(axis, back), title);
+        },
+        enabled: hasTargets,
+      }),
+    ),
+    {
+      id: 'scene.straighten',
+      title: 'Turn object back to the grid',
+      group: 'Scene',
+      run: () => {
+        for (const n of turnedTargets()) setTurn(editor.doc, n, orientationTurn(nearest(n)).turn);
+      },
+      enabled: () => turnedTargets().length > 0,
+    },
+    {
+      id: 'scene.bakeTurn',
+      title: 'Turn into voxels: resample a freely turned object on the grid',
+      group: 'Scene',
+      run: () => {
+        const command = bakeTurns(editor.sceneTargets());
+        if (command) editor.doc.history.execute(command);
+        else editor.toast('Nothing here is turned off the grid');
+      },
+      enabled: hasTargets,
+    },
+    ...(
+      [
         ['object.flipX', 'Flip object on X', reflection(0)],
         ['object.flipY', 'Flip object on Y', reflection(1)],
         ['object.flipZ', 'Flip object on Z', reflection(2)],

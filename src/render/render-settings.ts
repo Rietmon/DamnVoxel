@@ -60,11 +60,21 @@ export const DEFAULT_RENDER: RenderSettings = {
   pixelated: false,
 };
 
-/** The scene as cells of palette ids, x fastest, and where cell (0, 0, 0) is in the world. */
+/** The scene as blocks of palette ids in one array, x fastest. */
 export interface SceneGrid {
-  min: [number, number, number];
   size: [number, number, number];
   cells: Uint16Array;
+  parts: GridPart[];
+  /** Height of the lowest voxel: the ground is there. */
+  ground: number;
+}
+
+/** A block of cells and where it stands: every object on the grid, or one turned object. */
+export interface GridPart {
+  offset: [number, number, number];
+  size: [number, number, number];
+  /** From the world into the block's cells: three rows of four, a turn and a shift. */
+  toCells: number[];
 }
 
 /** Material terms per palette id (core/materials.ts, pbrOf). */
@@ -74,4 +84,8 @@ export interface MaterialRow {
   transmission: number;
   emission: number;
   ior: number;
+  /** A volume light goes into: clear at the surface (medium) or with no surface at all (cloud). */
+  volume: 'medium' | 'cloud' | null;
+  /** How much of it light meets per voxel of its way. */
+  density: number;
 }

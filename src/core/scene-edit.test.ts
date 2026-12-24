@@ -3,18 +3,31 @@ import { VoxelDocument } from './document';
 import { ORIENTATION_COUNT, quarterTurn } from './orientation';
 import { isHidden, isLocked, type SceneNode, type Transform, worldTransform } from './scene';
 import {
+  bakeTurns,
   duplicateNodes,
   groupNodes,
+  linkedCopiesOf,
   MoveNodeCommand,
   NodePropertyCommand,
   orientNodes,
   removeNodes,
+  setTurn,
   TransformCommand,
   transformNodes,
+  turnCentre,
+  turnNodes,
   ungroup,
   worldBounds,
 } from './scene-edit';
-import { cellToWorld, composeTransform, invertTransform } from './transform';
+import {
+  cellToWorld,
+  composeTransform,
+  invertTransform,
+  isOnGrid,
+  localToWorld,
+  turnOf,
+} from './transform';
+import { anglesOfTurn, axisTurn, turnOfAngles } from './turn';
 
 function setup() {
   const doc = new VoxelDocument();
@@ -188,5 +201,77 @@ describe('scene commands', () => {
         expect(worldBounds([a])).toEqual(box);
       }
     }
+  });
+});
+
+describe('free turns', () => {
+  function bar() {
+    const { doc, scene, a } = setup();
+    a.volume.clear();
+    for (let x = 0; x < 8; x++) for (let z = 0; z < 2; z++) a.volume.set(x, 0, z, 3);
+    return { doc, scene, a };
+  }
+
+  it('keep the voxels and come back to the grid after a full circle', () => {
+    const { doc, a } = bar();
+    const volume = a.volume;
+    const from = new Map([[a as SceneNode, worldTransform(a)]]);
+    const centre = turnCentre([a])!;
+    for (const angle of [15, 30, 45, 360])
+      turnNodes(doc, [a], axisTurn(1, angle), centre, 'Turn', { merge: true, from });
+    expect(a.volume).toBe(volume);
+    expect(a.transform).toEqual({ x: 0, y: 0, z: 0, orientation: 0 });
+    // One drag is one step.
+    turnNodes(doc, [a], axisTurn(1, 15), centre, 'Turn');
+    doc.history.undo();
+    expect(a.transform.turn).toBeUndefined();
+  });
+
+  it('are set by angles, and moving to another group keeps the place in the world', () => {
+    const { doc, a, scene } = bar();
+    const group = groupNodes(doc, [a], 'G')!;
+    setTurn(doc, group, turnOfAngles(0, 30, 0));
+    setTurn(doc, a, turnOfAngles(10, 0, 20));
+    anglesOfTurn(turnOf(a.transform).turn).forEach((v, i) => {
+      expect(v).toBeCloseTo([10, 0, 20][i]!, 3);
+    });
+    const before = localToWorld(worldTransform(a), 1, 2, 3);
+    doc.history.execute(new MoveNodeCommand('Move', a, scene.root, 0));
+    localToWorld(worldTransform(a), 1, 2, 3).forEach((v, i) => {
+      expect(v).toBeCloseTo(before[i]!, 6);
+    });
+  });
+
+  it('bake into voxels where the object stands', () => {
+    const { doc, a } = bar();
+    const group = groupNodes(doc, [a], 'G')!;
+    setTurn(doc, group, turnOfAngles(0, 45, 0));
+    const old = worldBounds([a])!;
+    const command = bakeTurns([group])!;
+    doc.history.execute(command);
+    expect(group.transform.turn).toBeUndefined();
+    expect(isOnGrid(worldTransform(a))).toBe(true);
+    // About as many voxels, within the same place.
+    expect(a.volume.voxelCount).toBeGreaterThan(12);
+    expect(a.volume.voxelCount).toBeLessThan(21);
+    const b = worldBounds([a])!;
+    expect(b.minX).toBeGreaterThanOrEqual(old.minX - 1);
+    expect(b.maxX).toBeLessThanOrEqual(old.maxX + 1);
+    expect(bakeTurns([group])).toBeNull();
+    doc.history.undo();
+    expect(a.volume.voxelCount).toBe(16);
+    expect(isOnGrid(worldTransform(a))).toBe(false);
+  });
+
+  it('go with copies, keys included', () => {
+    const { doc, a } = bar();
+    a.pivot = [0, 0, 1];
+    a.keys = { transforms: new Map([[0, a.transform]]), volumes: new Map([[0, a.volume]]) };
+    const [copy] = duplicateNodes(doc, [a]) as [typeof a];
+    expect(copy.pivot).toEqual([0, 0, 1]);
+    expect(copy.keys!.volumes.get(0)).toBe(copy.volume);
+    expect(copy.volume).not.toBe(a.volume);
+    const [linked] = linkedCopiesOf(doc, [a]);
+    expect(linked!.keys!.volumes.get(0)).toBe(a.volume);
   });
 });

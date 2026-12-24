@@ -57,7 +57,8 @@ function dominantAxis(d: readonly number[]): number {
  * length. Empty chunks are crossed in one jump; inside a chunk the walk goes voxel by voxel
  * (Amanatides–Woo).
  *
- * `bounds` limits the search: the bounds of the volume, or of the state being picked.
+ * `bounds` limits the search: the bounds of the volume, or of the state being picked. Voxels that
+ * `hidden` names are passed through (a slanted cut).
  */
 export function raycastVolume(
   volume: VolumeReader,
@@ -65,6 +66,7 @@ export function raycastVolume(
   origin: readonly number[],
   dir: readonly number[],
   maxT = Number.POSITIVE_INFINITY,
+  hidden: ((x: number, y: number, z: number) => boolean) | null = null,
 ): RayHit | null {
   const min = [bounds.minX, bounds.minY, bounds.minZ];
   const max = [bounds.maxX + 1, bounds.maxY + 1, bounds.maxZ + 1];
@@ -126,7 +128,7 @@ export function raycastVolume(
       continue;
     }
     const value = chunk.get(voxelIndex(x & CHUNK_MASK, y & CHUNK_MASK, z & CHUNK_MASK));
-    if (value !== 0) {
+    if (value !== 0 && !hidden?.(x, y, z)) {
       const a = axis >= 0 ? axis : dominantAxis(dir);
       return { x, y, z, face: faceOf(a, step[a]! > 0 ? -1 : 1), t, value };
     }

@@ -1,7 +1,10 @@
 <script lang="ts">
   import type { Editor } from '../app/editor';
-  import { placeNode } from '../core/arrange';
-  import { worldBounds } from '../core/scene-edit';
+  import { placeNode, placePivot } from '../core/arrange';
+  import { worldPivot } from '../core/pivot';
+  import { setTurn, worldBounds } from '../core/scene-edit';
+  import { turnOf } from '../core/transform';
+  import { anglesOfTurn, turnOfAngles } from '../core/turn';
   import NumberField from './NumberField.svelte';
 
   interface Props {
@@ -25,6 +28,27 @@
     void $sceneVersion;
     return node ? worldBounds([node]) : null;
   });
+  const angles = $derived.by(() => {
+    void $sceneVersion;
+    return node ? anglesOfTurn(turnOf(node.transform).turn) : [0, 0, 0];
+  });
+  const pivot = $derived.by(() => {
+    void $sceneVersion;
+    return node ? worldPivot(node) : [0, 0, 0];
+  });
+
+  /** The angles while one field is dragged: reading them back mid-way could swap them around. */
+  let held: number[] | null = null;
+  function turnTo(axis: number, value: number, live: boolean): void {
+    if (!node) return;
+    held ??= [...angles];
+    held[axis] = value;
+    setTurn(editor.doc, node, turnOfAngles(held[0]!, held[1]!, held[2]!), live);
+  }
+  function release(): void {
+    held = null;
+    editor.doc.history.closeMerge();
+  }
 </script>
 
 <div class="menu">
@@ -51,8 +75,6 @@
     <button type="button" class="btn" data-key={editor.actions.shortcut('scene.ground') ?? ''} onclick={() => run('scene.ground')}
       >Put on the ground</button
     >
-    <button type="button" class="btn" onclick={() => run('scene.origin.bottom')}>Origin at the bottom</button>
-    <button type="button" class="btn" onclick={() => run('scene.origin.center')}>Origin at the center</button>
   </section>
   {#if node && box}
     <section>
@@ -69,6 +91,60 @@
             />
           </label>
         {/each}
+      </div>
+    </section>
+    <section>
+      <h3>Turn, degrees</h3>
+      <div class="numbers">
+        {#each AXES as axis, i (axis)}
+          <label class="field">
+            <span>{axis}</span>
+            <NumberField
+              label="Turn around {axis}"
+              value={angles[i]!}
+              step={1}
+              decimals={Number.isInteger(angles[i]!) ? 0 : 1}
+              reset={0}
+              onChange={(v, live) => turnTo(i, v, live)}
+              onEnd={release}
+            />
+          </label>
+        {/each}
+      </div>
+      {#if node.transform.turn}
+        <div class="buttons">
+          <button type="button" class="btn" data-tip="Quarter turns closest to how it stands now" onclick={() => run('scene.straighten')}
+            >Back to the grid</button
+          >
+          <button type="button" class="btn" data-tip="Voxels resampled where the object stands, straight again; MagicaVoxel sees free turns only this way" onclick={() => run('scene.bakeTurn')}
+            >Turn into voxels</button
+          >
+        </div>
+      {/if}
+    </section>
+    <section>
+      <h3>Pivot: the point it turns about</h3>
+      <div class="numbers">
+        {#each AXES as axis, i (axis)}
+          <label class="field">
+            <span>{axis}</span>
+            <NumberField
+              label="Pivot {axis}"
+              value={pivot[i]!}
+              step={0.5}
+              decimals={Number.isInteger(pivot[i]!) ? 0 : 1}
+              onChange={(v, live) => placePivot(editor.doc, node, i, v, live)}
+              onEnd={() => editor.doc.history.closeMerge()}
+            />
+          </label>
+        {/each}
+      </div>
+      <div class="buttons">
+        <button type="button" class="btn" onclick={() => run('scene.pivot.bottom')}>Bottom</button>
+        <button type="button" class="btn" onclick={() => run('scene.pivot.center')}>Center</button>
+        <button type="button" class="btn" data-tip="The middle of the voxels selected in the object: a hinge, a shoulder" onclick={() => run('scene.pivot.selection')}
+          >Selected voxels</button
+        >
       </div>
     </section>
   {/if}
@@ -106,8 +182,9 @@
     text-align: center;
   }
   .buttons {
-    flex-direction: row;
-    flex-wrap: wrap;
+    display: flex;
+    flex-flow: row wrap;
+    gap: 6px;
   }
   .numbers {
     display: grid;

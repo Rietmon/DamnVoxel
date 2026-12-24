@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { cellsOperation } from './operation';
 import { ORIENTATION_COUNT, reflection } from './orientation';
 import { clipBox, isClipped, sliceClip, sliceModifier } from './slice';
-import { cellToWorld } from './transform';
+import { cellToWorld, localToWorld } from './transform';
+import { axisTurn } from './turn';
 
 describe('slice', () => {
   it('hides exactly the cells past the cut, for every axis, side, orientation and offset', () => {
@@ -49,5 +50,23 @@ describe('slice', () => {
     });
     expect(seen).toEqual([0, 5]);
     expect(sliceModifier(null)(op)).toBe(op);
+  });
+});
+
+describe('a cut through a turned object', () => {
+  it('hides the cells whose middle is past it', () => {
+    const t = { x: 3.5, y: 1, z: -2, orientation: 0, turn: axisTurn(2, 30) };
+    for (const slice of [
+      { axis: 1, at: 4, dir: 1 },
+      { axis: 0, at: 2, dir: -1 },
+    ] as const) {
+      const clip = sliceClip(t, slice);
+      for (let x = -5; x < 6; x++)
+        for (let y = -5; y < 6; y++) {
+          const w = localToWorld(t, x + 0.5, y + 0.5, 0.5)[slice.axis]!;
+          const past = slice.dir > 0 ? w > slice.at + 1 : w < slice.at;
+          expect(isClipped(clip, x, y, 0)).toBe(past);
+        }
+    }
   });
 });

@@ -5,8 +5,17 @@ import { floodVoxels, hollowVoxels } from '../core/fill';
 import { mirrorCenterOf, mirrorCoord } from '../core/mirror';
 import { quarterTurn, reflection } from '../core/orientation';
 import { PaletteEntriesCommand } from '../core/palette-edit';
-import { type GroupNode, type VoxelObject, worldTransform } from '../core/scene';
+import { SetPivotCommand } from '../core/pivot';
+import { forEachPlacedVoxel } from '../core/resample';
 import {
+  type GroupNode,
+  IDENTITY_TRANSFORM,
+  type Transform,
+  type VoxelObject,
+  worldTransform,
+} from '../core/scene';
+import {
+  bakeTurns,
   duplicateNodes,
   groupNodes,
   InsertNodeCommand,
@@ -14,6 +23,8 @@ import {
   orientNodes,
   removeNodes,
   TransformCommand,
+  turnCentre,
+  turnNodes,
   worldBounds,
 } from '../core/scene-edit';
 import {
@@ -23,7 +34,9 @@ import {
   type ShapeKind,
   shapeCells,
 } from '../core/tools/shapes';
-import { cellToLocal, cellToWorld } from '../core/transform';
+import { cellToLocal, cellToWorld, isOnGrid, worldToLocal } from '../core/transform';
+import { axisTurn } from '../core/turn';
+import { VoxelVolume } from '../core/volume';
 import { VoxelTransaction } from '../core/voxel-edit';
 import {
   buildProgram,
@@ -71,6 +84,8 @@ const isInt = (v: unknown): v is number => Number.isInteger(v);
 const isStr = (v: unknown): v is string => typeof v === 'string';
 const isVec = (v: unknown): v is Vec3 =>
   Array.isArray(v) && v.length === 3 && v.every((c) => Number.isInteger(c));
+
+const isPoint = (v: unknown): v is Vec3 => Array.isArray(v) && v.length === 3 && v.every(isNum);
 
 const vec = (op: Op, name: string): Vec3 => field(op, name, isVec, 'three whole numbers [x, y, z]');
 const optVec = (op: Op, name: string): Vec3 | undefined =>
@@ -197,6 +212,22 @@ function target(doc: VoxelDocument, op: Op, state: ApplyState): VoxelObject {
   );
 }
 
+/** World cells as cells of an object placed at `t`. */
+function localCells(t: Transform, cells: ArrayLike<number>): ArrayLike<number> {
+  const out: number[] = [];
+  if (isOnGrid(t)) {
+    for (let i = 0; i + 2 < cells.length; i += 3)
+      out.push(...cellToLocal(t, cells[i]!, cells[i + 1]!, cells[i + 2]!));
+    return out;
+  }
+  // Off the grid cells do not map one to one: take every own cell whose middle is in a given one.
+  const given = new VoxelVolume();
+  for (let i = 0; i + 2 < cells.length; i += 3)
+    given.set(cells[i]!, cells[i + 1]!, cells[i + 2]!, 1);
+  forEachPlacedVoxel(given, IDENTITY_TRANSFORM, t, (x, y, z) => out.push(x, y, z));
+  return out;
+}
+
 /**
  * Writes cells (flat x, y, z) into an object as one history step; returns how many changed.
  * The cells are world cells unless `local`: files move an object's own cells around (a .vox
@@ -212,12 +243,10 @@ function writeCells(
   local = false,
 ): number {
   const tx = new VoxelTransaction();
-  const t = worldTransform(object);
+  const own = local ? cells : localCells(worldTransform(object), cells);
   let changed = 0;
-  for (let i = 0; i + 2 < cells.length; i += 3) {
-    const [x, y, z] = local
-      ? [cells[i]!, cells[i + 1]!, cells[i + 2]!]
-      : cellToLocal(t, cells[i]!, cells[i + 1]!, cells[i + 2]!);
+  for (let i = 0; i + 2 < own.length; i += 3) {
+    const [x, y, z] = [own[i]!, own[i + 1]!, own[i + 2]!];
     const cur = object.volume.get(x, y, z);
     const next =
       mode === 'set' ? color : mode === 'add' ? cur || color : mode === 'erase' ? 0 : cur && color;
@@ -335,9 +364,10 @@ function applyOp(doc: VoxelDocument, op: Op, state: ApplyState, report: ApplyRep
       const tx = new VoxelTransaction();
       const t = worldTransform(o);
       let changed = 0;
-      for (const [c, list] of byColor)
+      for (const [c, given] of byColor) {
+        const list = localCells(t, given);
         for (let i = 0; i < list.length; i += 3) {
-          const [x, y, z] = cellToLocal(t, list[i]!, list[i + 1]!, list[i + 2]!);
+          const [x, y, z] = [list[i]!, list[i + 1]!, list[i + 2]!];
           const cur = o.volume.get(x, y, z);
           const next =
             mode === 'set' ? c : mode === 'add' ? cur || c : mode === 'erase' ? 0 : cur && c;
@@ -346,6 +376,7 @@ function applyOp(doc: VoxelDocument, op: Op, state: ApplyState, report: ApplyRep
             changed++;
           }
         }
+      }
       const cmd = tx.commit('Voxels');
       if (cmd) doc.history.push(cmd);
       return drawn(o, changed, report);
@@ -428,6 +459,10 @@ function applyOp(doc: VoxelDocument, op: Op, state: ApplyState, report: ApplyRep
       if (!['min', 'max', 'both'].includes(keep))
         throw new CliError(`“keep” must be min, max or both, got "${keep}"`);
       const t = worldTransform(o);
+      if (!isOnGrid(t))
+        throw new CliError(
+          `“${o.name}” is turned off the grid: {"op":"bake"} makes it voxels first`,
+        );
       const voxels: number[] = [];
       eachVoxel(o, (x, y, z, c) => voxels.push(...cellToWorld(t, x, y, z), c));
       // The side kept is copied over the other, which is cleared first; “both” only adds.
@@ -508,12 +543,30 @@ function applyOp(doc: VoxelDocument, op: Op, state: ApplyState, report: ApplyRep
       if (node.kind === 'object') report.touched.add(node);
       return `“${node.name}” at ${p.join(', ')}`;
     }
+    case 'pivot': {
+      const node = findNode(doc, op.object ?? state.current?.id);
+      const at = field(op, 'at', isPoint, 'three numbers [x, y, z], whole or halves');
+      const p = worldToLocal(worldTransform(node), ...at).map((v) => Math.round(v * 2) / 2 || 0);
+      doc.history.execute(new SetPivotCommand(node, p as Vec3));
+      return `“${node.name}” turns about ${at.join(', ')}`;
+    }
+    case 'bake': {
+      const node = findNode(doc, op.object ?? state.current?.id);
+      const command = bakeTurns([node]);
+      if (!command) return `“${node.name}” is on the grid already`;
+      doc.history.execute(command);
+      if (node.kind === 'object') report.touched.add(node);
+      return `“${node.name}” turned into voxels on the grid`;
+    }
     case 'rotate':
     case 'flip': {
       const node = findNode(doc, op.object ?? state.current?.id);
       const a = axis(op);
       if (op.op === 'flip') orientNodes(doc, [node], reflection(a), 'Flip');
-      else {
+      else if (op.degrees !== undefined) {
+        const centre = turnCentre([node]);
+        if (centre) turnNodes(doc, [node], axisTurn(a, num(op, 'degrees')), centre, 'Rotate');
+      } else {
         const turns = (((int(op, 'turns', 1) % 4) + 4) % 4) as 0 | 1 | 2 | 3;
         for (let i = 0; i < turns; i++) orientNodes(doc, [node], quarterTurn(a), 'Rotate');
       }

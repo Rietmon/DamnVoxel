@@ -12,8 +12,9 @@ export {
 
 /**
  * Progressive path tracing of the voxel scene (docs/rendering.md, “Path tracing”), like the
- * Render tab of MagicaVoxel. The visible voxels are baked into one 3D texture of palette ids; a
- * fragment shader walks rays through it cell by cell (DDA), bounces them off MagicaVoxel
+ * Render tab of MagicaVoxel. The visible voxels are baked into one 3D texture of palette ids: all
+ * objects on the grid together, every freely turned one apart, in its own cells. A fragment
+ * shader walks rays through these parts cell by cell (DDA), bounces them off MagicaVoxel
  * materials, lights them by the sun and the sky, and adds one sample per pixel per pass into a
  * half-float target. The image is the average of the passes.
  *
@@ -34,8 +35,8 @@ precision highp int;
 precision highp usampler3D;
 
 uniform usampler3D uGrid;
-uniform ivec3 uGridSize;
-uniform vec3 uGridMin;
+uniform sampler2D uParts;
+uniform int uPartCount;
 uniform sampler2D uPalette;
 uniform sampler2D uMaterial;
 uniform sampler2D uMaterial2;
@@ -82,56 +83,86 @@ float rand() {
 
 vec3 toLinear(vec3 c) { return pow(c, vec3(2.2)); }
 
-uint idAt(ivec3 c) {
-  if (any(lessThan(c, ivec3(0))) || any(greaterThanEqual(c, uGridSize))) return 0u;
-  return texelFetch(uGrid, c, 0).r;
-}
-
 ivec2 texelOf(uint id) { return ivec2(int(id & 255u), int(id >> 8u)); }
 
-/** The first cell along a ray that is not \`inside\` (0: the first filled cell). */
-bool march(vec3 ro, vec3 rd, uint inside, float tLimit, out float tHit, out vec3 n, out uint id) {
-  vec3 p = ro - uGridMin;
+/**
+ * The first cell of a part along a ray that is not \`inside\` (0: the first filled cell). The ray
+ * goes into the part's own cells; turning keeps lengths, so t is the same there.
+ */
+bool march(int part, vec3 ro, vec3 rd, uint inside, float tLimit, out float tHit, out vec3 n, out uint id) {
+  vec4 r0 = texelFetch(uParts, ivec2(0, part), 0);
+  vec4 r1 = texelFetch(uParts, ivec2(1, part), 0);
+  vec4 r2 = texelFetch(uParts, ivec2(2, part), 0);
+  ivec3 offset = ivec3(texelFetch(uParts, ivec2(3, part), 0).xyz);
+  ivec3 size = ivec3(texelFetch(uParts, ivec2(4, part), 0).xyz);
+  vec3 p = vec3(dot(r0.xyz, ro), dot(r1.xyz, ro), dot(r2.xyz, ro)) + vec3(r0.w, r1.w, r2.w);
+  vec3 dir = vec3(dot(r0.xyz, rd), dot(r1.xyz, rd), dot(r2.xyz, rd));
   // No zero components: an axis-parallel ray would make inf · 0.
-  vec3 d = vec3(abs(rd.x) < 1e-8 ? 1e-8 : rd.x, abs(rd.y) < 1e-8 ? 1e-8 : rd.y, abs(rd.z) < 1e-8 ? 1e-8 : rd.z);
+  vec3 d = vec3(abs(dir.x) < 1e-8 ? 1e-8 : dir.x, abs(dir.y) < 1e-8 ? 1e-8 : dir.y, abs(dir.z) < 1e-8 ? 1e-8 : dir.z);
   vec3 inv = 1.0 / d;
   vec3 t0 = (vec3(0.0) - p) * inv;
-  vec3 t1 = (vec3(uGridSize) - p) * inv;
+  vec3 t1 = (vec3(size) - p) * inv;
   vec3 tmin = min(t0, t1);
   vec3 tmax = max(t0, t1);
   float enter = max(max(tmin.x, tmin.y), tmin.z);
   float exit = min(min(tmax.x, tmax.y), tmax.z);
-  if (exit < max(enter, 0.0)) return false;
+  if (exit < max(enter, 0.0) || enter > tLimit) return false;
   float t = max(enter, 0.0);
-  vec3 q = p + rd * (t + 1e-4);
-  ivec3 cell = clamp(ivec3(floor(q)), ivec3(0), uGridSize - 1);
+  vec3 q = p + dir * (t + 1e-4);
+  ivec3 cell = clamp(ivec3(floor(q)), ivec3(0), size - 1);
   ivec3 stepv = ivec3(sign(d));
   vec3 delta = abs(inv);
   vec3 next = (vec3(cell) + max(vec3(stepv), 0.0) - p) * inv;
-  n = enter > 0.0 ? -vec3(stepv) * vec3(equal(tmin, vec3(enter))) : vec3(0.0);
-  int steps = uGridSize.x + uGridSize.y + uGridSize.z;
-  for (int i = 0; i < 2048; i++) {
-    if (i >= steps || t > tLimit) break;
-    uint v = idAt(cell);
+  vec3 m = enter > 0.0 ? -vec3(stepv) * vec3(equal(tmin, vec3(enter))) : vec3(0.0);
+  int steps = size.x + size.y + size.z;
+  for (int i = 0; i < 4096; i++) {
+    if (i > steps || t > tLimit) break;
+    uint v = texelFetch(uGrid, cell + offset, 0).r;
     bool stop = inside == 0u ? v != 0u : v != inside;
     if (stop && (inside != 0u || t > 0.0 || enter > 0.0 || i > 0)) {
       tHit = t;
       id = v;
+      n = r0.xyz * m.x + r1.xyz * m.y + r2.xyz * m.z;
       return true;
     }
     if (next.x < next.y && next.x < next.z) {
-      t = next.x; next.x += delta.x; cell.x += stepv.x; n = vec3(-float(stepv.x), 0.0, 0.0);
+      t = next.x; next.x += delta.x; cell.x += stepv.x; m = vec3(-float(stepv.x), 0.0, 0.0);
     } else if (next.y < next.z) {
-      t = next.y; next.y += delta.y; cell.y += stepv.y; n = vec3(0.0, -float(stepv.y), 0.0);
+      t = next.y; next.y += delta.y; cell.y += stepv.y; m = vec3(0.0, -float(stepv.y), 0.0);
     } else {
-      t = next.z; next.z += delta.z; cell.z += stepv.z; n = vec3(0.0, 0.0, -float(stepv.z));
+      t = next.z; next.z += delta.z; cell.z += stepv.z; m = vec3(0.0, 0.0, -float(stepv.z));
     }
-    if (any(lessThan(cell, ivec3(0))) || any(greaterThanEqual(cell, uGridSize))) {
-      if (inside != 0u) { tHit = t; id = 0u; return true; }
+    if (any(lessThan(cell, ivec3(0))) || any(greaterThanEqual(cell, size))) {
+      if (inside != 0u) {
+        tHit = t;
+        id = 0u;
+        n = r0.xyz * m.x + r1.xyz * m.y + r2.xyz * m.z;
+        return true;
+      }
       return false;
     }
   }
   return false;
+}
+
+/** The nearest hit over every part; \`part\` is the one the ray is inside of, then the one hit. */
+bool nearest(vec3 ro, vec3 rd, uint inside, inout int part, out float tHit, out vec3 n, out uint id) {
+  int home = part;
+  bool hit = false;
+  tHit = 1e9;
+  n = vec3(0.0);
+  id = 0u;
+  float t; vec3 m; uint v;
+  if (inside != 0u && march(home, ro, rd, inside, tHit, t, m, v)) {
+    hit = true; tHit = t; n = m; id = v;
+  }
+  for (int i = 0; i < uPartCount; i++) {
+    if (inside != 0u && i == home) continue;
+    if (march(i, ro, rd, 0u, tHit, t, m, v) && t < tHit) {
+      hit = true; tHit = t; n = m; id = v; part = i;
+    }
+  }
+  return hit;
 }
 
 vec3 sky(vec3 rd, bool direct) {
@@ -156,6 +187,14 @@ vec3 cosineDir(vec3 n) {
   return normalize(t * cos(a) * r + b * sin(a) * r + n * sqrt(max(0.0, 1.0 - r * r)));
 }
 
+/** Any direction, all alike: how clouds and mediums scatter light. */
+vec3 anyDir() {
+  float y = 1.0 - 2.0 * rand();
+  float a = rand() * 6.2831853;
+  float r = sqrt(max(0.0, 1.0 - y * y));
+  return vec3(r * cos(a), y, r * sin(a));
+}
+
 vec3 jitterSun() {
   vec3 t = normalize(cross(uSunDir, abs(uSunDir.y) < 0.99 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0)));
   vec3 b = cross(uSunDir, t);
@@ -165,10 +204,26 @@ vec3 jitterSun() {
   return normalize(uSunDir + t * cos(a) * r + b * sin(a) * r);
 }
 
-/** Whether anything blocks the way from p towards l (voxels or the ground). */
-bool shadowed(vec3 p, vec3 l) {
-  float th; vec3 nn; uint id;
-  return march(p, l, 0u, 1e9, th, nn, id);
+/**
+ * How much of the sun reaches p from direction l: nothing past a solid voxel, less and less
+ * through clouds and mediums. (inside, part, sigma) is the volume p is in, if any.
+ */
+float sunThrough(vec3 p, vec3 l, uint inside, int part, float sigma) {
+  float through = 1.0;
+  for (int i = 0; i < 24; i++) {
+    float t; vec3 m; uint v;
+    if (!nearest(p, l, inside, part, t, m, v)) return through;
+    if (inside != 0u) through *= exp(-sigma * t);
+    if (through < 1e-3) return 0.0;
+    inside = v;
+    if (v != 0u) {
+      vec4 x = texelFetch(uMaterial2, texelOf(v), 0);
+      if (x.b < 0.5) return 0.0;
+      sigma = x.g;
+    }
+    p += l * (t + 1e-3);
+  }
+  return 0.0;
 }
 
 void main() {
@@ -194,10 +249,39 @@ void main() {
   float coverage = 0.0;
   uint inside = 0u;
   float iorInside = 1.0;
-  for (int bounce = 0; bounce <= 8; bounce++) {
+  // What the ray is inside of: 0 nothing, 0.5 glass, 1 a medium, 2 a cloud.
+  float kind = 0.0;
+  float sigma = 0.0;
+  vec3 tint = vec3(1.0);
+  int part = 0;
+  int bounce = 0;
+  int scatters = 0;
+  // Scattering in a volume and crossing a cloud's edge are steps, not bounces.
+  for (int i = 0; i < 160; i++) {
     if (bounce > uBounces) break;
-    float tHit = 1e9; vec3 n; uint id = 0u;
-    bool hit = march(ro, rd, inside, 1e9, tHit, n, id);
+    float tHit; vec3 n; uint id;
+    int home = part;
+    bool hit = nearest(ro, rd, inside, part, tHit, n, id);
+    if (inside != 0u && sigma > 0.0) {
+      float free = -log(1.0 - rand()) / sigma;
+      if (free < tHit) {
+        // The light meets a droplet: it takes the colour on and goes on anywhere.
+        part = home;
+        ro += rd * free;
+        coverage = 1.0;
+        throughput *= tint;
+        vec3 l = jitterSun();
+        radiance += throughput * uSun * 0.25 * sunThrough(ro, l, inside, part, sigma);
+        rd = anyDir();
+        specular = false;
+        if (++scatters > 6) {
+          float keep = clamp(max(throughput.r, max(throughput.g, throughput.b)), 0.05, 0.97);
+          if (rand() > keep) break;
+          throughput /= keep;
+        }
+        continue;
+      }
+    }
     bool ground = false;
     if (uGround && inside == 0u && rd.y < -1e-5) {
       float tg = (uGroundY - ro.y) / rd.y;
@@ -215,8 +299,19 @@ void main() {
       radiance += throughput * sky(rd, specular);
       break;
     }
-    if (bounce == 0 && !(ground && uCutout)) coverage = 1.0;
     vec3 p = ro + rd * tHit;
+    vec4 volume = ground || id == 0u ? vec4(0.0) : texelFetch(uMaterial2, texelOf(id), 0);
+    if (volume.b > 1.5 || (id == 0u && kind > 1.5)) {
+      // A cloud has no surface: the ray only learns what it is in from here on.
+      inside = id;
+      kind = volume.b;
+      sigma = volume.g;
+      if (id != 0u) tint = toLinear(texelFetch(uPalette, texelOf(id), 0).rgb);
+      ro = p + rd * 1e-3;
+      continue;
+    }
+    if (bounce == 0 && !(ground && uCutout)) coverage = 1.0;
+    bounce++;
     if (inside != 0u && id == 0u) {
       // Leaving glass: refract out (or reflect back in, past the critical angle).
       vec3 nn = -n;
@@ -229,6 +324,8 @@ void main() {
         rd = normalize(refr);
         ro = p + nn * 1e-3 + rd * 1e-3;
         inside = 0u;
+        kind = 0.0;
+        sigma = 0.0;
       }
       continue;
     }
@@ -240,7 +337,9 @@ void main() {
     } else {
       albedo = toLinear(texelFetch(uPalette, texelOf(id), 0).rgb);
       m = texelFetch(uMaterial, texelOf(id), 0);
-      ior = texelFetch(uMaterial2, texelOf(id), 0).r;
+      ior = volume.r;
+      // A medium is clear at its surface; what colours it is inside.
+      if (volume.b > 0.5) m = vec4(0.0, 0.0, 1.0, 0.0);
     }
     if (m.a > 0.0) radiance += throughput * albedo * m.a * 4.0;
     float r = rand();
@@ -257,7 +356,10 @@ void main() {
         ro = p - n * 1e-3;
         inside = id;
         iorInside = ior;
-        throughput *= albedo;
+        kind = volume.b > 0.5 ? volume.b : 0.5;
+        sigma = volume.g;
+        tint = albedo;
+        if (volume.b < 0.5) throughput *= albedo;
       }
       specular = true;
       continue;
@@ -275,12 +377,15 @@ void main() {
     // Diffuse: the sun directly, then a bounce.
     vec3 l = jitterSun();
     float ndl = dot(n, l);
-    if (ndl > 0.0 && !shadowed(p + n * 1e-3, l)) radiance += throughput * albedo * uSun * ndl;
+    if (ndl > 0.0) {
+      float sun = sunThrough(p + n * 1e-3, l, kind > 0.5 ? inside : 0u, home, sigma);
+      radiance += throughput * albedo * uSun * ndl * sun;
+    }
     rd = cosineDir(n);
     ro = p + n * 1e-3;
     throughput *= albedo;
     specular = false;
-    if (bounce >= 2) {
+    if (bounce > 2) {
       float keep = clamp(max(throughput.r, max(throughput.g, throughput.b)), 0.05, 1.0);
       if (rand() > keep) break;
       throughput /= keep;
@@ -419,12 +524,14 @@ export class PathTracer {
   private readonly grid: WebGLTexture;
   private readonly material: WebGLTexture;
   private readonly material2: WebGLTexture;
+  /** Where each part's cells are in the grid texture, and the way from the world into them. */
+  private readonly parts: WebGLTexture;
+  private partCount = 0;
   private env: WebGLTexture | null = null;
   private readonly pictures = new Set<Accumulation>();
   /** Bumped whenever the scene changes: every picture starts over. */
   private version = 0;
-  private gridSize: [number, number, number] = [1, 1, 1];
-  private gridMin: [number, number, number] = [0, 0, 0];
+  private ground = 0;
   private frameSeed = 0;
   /** Supported: float render targets are needed for accumulation. */
   readonly supported: boolean;
@@ -438,26 +545,24 @@ export class PathTracer {
     this.grid = gl.createTexture()!;
     this.material = gl.createTexture()!;
     this.material2 = gl.createTexture()!;
-    for (const [tex, format, type, internal] of [
-      [this.material, gl.RGBA, gl.FLOAT, gl.RGBA32F],
-      [this.material2, gl.RED, gl.FLOAT, gl.R32F],
-    ] as const) {
+    this.parts = gl.createTexture()!;
+    for (const tex of [this.material, this.material2]) {
       gl.bindTexture(gl.TEXTURE_2D, tex);
       gl.texImage2D(
         gl.TEXTURE_2D,
         0,
-        internal,
+        gl.RGBA32F,
         PALETTE_TEXTURE_SIZE,
         PALETTE_TEXTURE_SIZE,
         0,
-        format,
-        type,
+        gl.RGBA,
+        gl.FLOAT,
         null,
       );
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
     }
-    this.setGrid({ min: [0, 0, 0], size: [1, 1, 1], cells: new Uint16Array(1) });
+    this.setGrid({ size: [1, 1, 1], cells: new Uint16Array(1), parts: [], ground: 0 });
   }
 
   /** Uploads the scene's cells; the image starts over. */
@@ -480,8 +585,19 @@ export class PathTracer {
     gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
     gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
     gl.bindTexture(gl.TEXTURE_3D, null);
-    this.gridSize = grid.size;
-    this.gridMin = grid.min;
+    // Five texels a part: three rows of the way in, then where its cells start and how many.
+    const rows = new Float32Array(Math.max(1, grid.parts.length) * 20);
+    grid.parts.forEach((part, i) => {
+      rows.set(part.toCells, i * 20);
+      rows.set(part.offset, i * 20 + 12);
+      rows.set(part.size, i * 20 + 16);
+    });
+    gl.bindTexture(gl.TEXTURE_2D, this.parts);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, 5, rows.length / 20, 0, gl.RGBA, gl.FLOAT, rows);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    this.partCount = grid.parts.length;
+    this.ground = grid.ground;
     this.reset();
   }
 
@@ -490,10 +606,13 @@ export class PathTracer {
     const gl = this.gl;
     const n = PALETTE_TEXTURE_SIZE * PALETTE_TEXTURE_SIZE;
     const a = new Float32Array(n * 4);
-    const b = new Float32Array(n);
+    const b = new Float32Array(n * 4);
     rows.forEach((m, id) => {
       a.set([m.metallic, m.roughness, m.transmission, m.emission], id * 4);
-      b[id] = m.ior;
+      b.set(
+        [m.ior, m.density, m.volume === 'cloud' ? 2 : m.volume === 'medium' ? 1 : 0, 0],
+        id * 4,
+      );
     });
     gl.bindTexture(gl.TEXTURE_2D, this.material);
     gl.texSubImage2D(
@@ -515,7 +634,7 @@ export class PathTracer {
       0,
       PALETTE_TEXTURE_SIZE,
       PALETTE_TEXTURE_SIZE,
-      gl.RED,
+      gl.RGBA,
       gl.FLOAT,
       b,
     );
@@ -733,9 +852,11 @@ export class PathTracer {
     gl.activeTexture(gl.TEXTURE6);
     gl.bindTexture(gl.TEXTURE_2D, this.env ?? this.material2);
     gl.uniform1i(p.uniform('uEnv'), 6);
+    gl.activeTexture(gl.TEXTURE7);
+    gl.bindTexture(gl.TEXTURE_2D, this.parts);
+    gl.uniform1i(p.uniform('uParts'), 7);
+    gl.uniform1i(p.uniform('uPartCount'), this.partCount);
     gl.activeTexture(gl.TEXTURE0);
-    gl.uniform3i(p.uniform('uGridSize'), ...this.gridSize);
-    gl.uniform3f(p.uniform('uGridMin'), ...this.gridMin);
     gl.uniformMatrix4fv(p.uniform('uInvViewProj'), false, camera.invViewProj);
     const f = camera.forward();
     const up: [number, number, number] = [0, 1, 0];
@@ -763,8 +884,7 @@ export class PathTracer {
     gl.uniform3f(p.uniform('uZenith'), ...linear(s.skyZenith, sky));
     gl.uniform3f(p.uniform('uHorizon'), ...linear(s.skyHorizon, sky));
     gl.uniform1i(p.uniform('uGround'), s.ground ? 1 : 0);
-    // The ground is under the lowest voxel (the grid has one empty layer below it).
-    gl.uniform1f(p.uniform('uGroundY'), this.gridMin[1] + 1);
+    gl.uniform1f(p.uniform('uGroundY'), this.ground);
     gl.uniform3f(p.uniform('uGroundColor'), ...linear(s.groundColor, 1));
     gl.uniform1f(p.uniform('uFog'), s.fog);
     gl.uniform3f(p.uniform('uFogColor'), ...linear(s.fogColor, 1));
@@ -785,6 +905,7 @@ export class PathTracer {
     gl.deleteTexture(this.grid);
     gl.deleteTexture(this.material);
     gl.deleteTexture(this.material2);
+    gl.deleteTexture(this.parts);
     if (this.env) gl.deleteTexture(this.env);
     for (const a of [...this.pictures]) this.release(a);
   }

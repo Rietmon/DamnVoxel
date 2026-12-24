@@ -50,13 +50,8 @@ const lifted = new Uint16Array(CHUNK_VOLUME);
 
 /** Transform of the floating piece: the target's, moved by the offset in the target's space. */
 export function floatingTransform(target: Transform, offset: Vec3): Transform {
-  const o = applyOrientation(target.orientation, offset[0], offset[1], offset[2]);
-  return {
-    x: target.x + o[0],
-    y: target.y + o[1],
-    z: target.z + o[2],
-    orientation: target.orientation,
-  };
+  const [x, y, z] = localToWorld(target, offset[0], offset[1], offset[2]);
+  return { ...target, x, y, z };
 }
 
 /**

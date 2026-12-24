@@ -1,9 +1,8 @@
-import { CHUNK_SIZE, CHUNK_VOLUME, indexX, indexY, indexZ, keyX, keyY, keyZ } from '../core/coords';
 import type { VoxelDocument } from '../core/document';
 import type { Command } from '../core/history';
+import { forEachPlacedVoxel } from '../core/resample';
 import { isHidden, type Scene, type VoxelObject, worldTransform } from '../core/scene';
 import { curveCells, type P3 } from '../core/tools/curve';
-import { cellToWorld } from '../core/transform';
 import { VoxelVolume } from '../core/volume';
 import type { SimInput } from '../kernels/verlet';
 import type { PhysicsWorker } from '../workers/physics-client';
@@ -39,8 +38,6 @@ export interface RopeSpec {
 /** What each procedural object was made from. */
 export const ropeSpecs = new WeakMap<VoxelObject, RopeSpec>();
 
-const dense = new Uint16Array(CHUNK_VOLUME);
-
 /** Solid world cells of the visible objects inside a box (except `skip`), for collisions. */
 export function solidGrid(
   scene: Scene,
@@ -54,22 +51,13 @@ export function solidGrid(
   const cells = new Uint8Array(size[0] * size[1] * size[2]);
   for (const o of scene.objects()) {
     if (o === skip || isHidden(o)) continue;
-    const t = worldTransform(o);
-    for (const [key, chunk] of o.volume.chunks()) {
-      chunk.decodeInto(dense);
-      const ox = keyX(key) * CHUNK_SIZE;
-      const oy = keyY(key) * CHUNK_SIZE;
-      const oz = keyZ(key) * CHUNK_SIZE;
-      for (let i = 0; i < CHUNK_VOLUME; i++) {
-        if (!dense[i]) continue;
-        const [x, y, z] = cellToWorld(t, ox + indexX(i), oy + indexY(i), oz + indexZ(i));
-        const cx = x - lo[0];
-        const cy = y - lo[1];
-        const cz = z - lo[2];
-        if (cx < 0 || cy < 0 || cz < 0 || cx >= size[0] || cy >= size[1] || cz >= size[2]) continue;
-        cells[cx + size[0] * (cy + size[1] * cz)] = 1;
-      }
-    }
+    forEachPlacedVoxel(o.volume, worldTransform(o), null, (x, y, z) => {
+      const cx = x - lo[0];
+      const cy = y - lo[1];
+      const cz = z - lo[2];
+      if (cx < 0 || cy < 0 || cz < 0 || cx >= size[0] || cy >= size[1] || cz >= size[2]) return;
+      cells[cx + size[0] * (cy + size[1] * cz)] = 1;
+    });
   }
   return { min: lo, size, cells };
 }

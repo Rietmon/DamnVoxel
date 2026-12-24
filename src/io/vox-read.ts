@@ -35,7 +35,9 @@ import {
   voxNodeExtras,
 } from './vox-extras';
 import { layerForId, readLayers } from './vox-layers';
+import { lastKeyFrame, MOTION_KEY, readMotion } from './vox-motion';
 import { readNotes } from './vox-notes';
+import { joinPlace, middleOf, PLACE_KEY, readPlaceNote } from './vox-place';
 import { PROGRAM_KEY, placeProgram, readProgram } from './vox-program';
 
 type GraphChunk = TransformChunk | GroupChunk | ShapeChunk;
@@ -179,6 +181,9 @@ export function readVox(bytes: Uint8Array): VoxelDocument {
   // Programs find their origin once every object sits in its group.
   for (const [object, at] of builder.programOrigins) placeProgram(object, at);
   readCameras(doc, extras.kept);
+  // The range covers every key unless the file says otherwise.
+  doc.animation.end = Math.max(doc.animation.end, lastKeyFrame(doc));
+  readMotion(doc, extras.rootTransform?.attrs.get(MOTION_KEY));
   voxDocumentExtras.set(doc, extras);
   return doc;
 }
@@ -256,25 +261,29 @@ class SceneBuilder {
     this.visited.add(id);
     const frameIndex = shownFrame(trn.frames);
     const frame = trn.frames[frameIndex];
-    const rotation = parseRotation(frame?.get('_r'));
-    const t = parseTranslation(frame?.get('_t'));
     const child = this.graph.get(trn.childId);
     if (!child || this.visited.has(child.nodeId)) return;
     this.visited.add(child.nodeId);
     const place = (local: Transform) =>
       fold && !isIdentityTransform(fold) ? composeTransform(fold, local) : local;
+    const note = readPlaceNote(trn.attrs.get(PLACE_KEY));
+    /** The placement a frame's dictionary gives something with this model centre. */
+    const placeAt = (dict: VoxDict | undefined, f: number, centre?: Vec3i) => {
+      const r = parseRotation(dict?.get('_r'));
+      const local = transformFromVox(r, parseTranslation(dict?.get('_t')), centre);
+      const middle = middleOf(centre && { origin: [0, 0, 0], pivot: centre });
+      return place(joinPlace(local, r, note.frames.get(f), middle));
+    };
+    const shownAt = frame ? frameOf(frame) : 0;
     let node: SceneNode;
     if (child.id === 'nGRP') {
       const madeUp = `Group ${++this.groups}`;
       const group = this.doc.scene.createGroup(trn.attrs.get('_name') ?? madeUp);
-      group.transform = place(transformFromVox(rotation, t));
+      group.transform = placeAt(frame, shownAt);
+      if (note.pivot) group.pivot = note.pivot;
       if (trn.frames.length > 1) {
         const transforms = new Map<number, Transform>();
-        for (const fr of trn.frames)
-          transforms.set(
-            frameOf(fr),
-            place(transformFromVox(parseRotation(fr.get('_r')), parseTranslation(fr.get('_t')))),
-          );
+        for (const fr of trn.frames) transforms.set(frameOf(fr), placeAt(fr, frameOf(fr)));
         group.keys = { transforms, volumes: new Map() };
       }
       node = group;
@@ -295,7 +304,11 @@ class SceneBuilder {
     if (!model) return;
     const object = this.makeObject(model, modelId, { x: 0, y: 0, z: 0, orientation: 0 }, trn);
     const pivot = modelPivot(model.size);
-    object.transform = place(transformFromVox(rotation, t, pivot));
+    object.transform = placeAt(frame, shownAt, pivot);
+    if (note.pivot) {
+      const m = middleOf({ origin: [0, 0, 0], pivot });
+      object.pivot = [note.pivot[0] + m[0], note.pivot[1] + m[1], note.pivot[2] + m[2]];
+    }
     const extras = voxNodeExtras.get(object)!;
     extras.frame = frameIndex;
     extras.shape = child;
@@ -323,13 +336,7 @@ class SceneBuilder {
       });
       const transforms = new Map<number, Transform>();
       if (trn.frames.length > 1)
-        for (const fr of trn.frames)
-          transforms.set(
-            frameOf(fr),
-            place(
-              transformFromVox(parseRotation(fr.get('_r')), parseTranslation(fr.get('_t')), pivot),
-            ),
-          );
+        for (const fr of trn.frames) transforms.set(frameOf(fr), placeAt(fr, frameOf(fr), pivot));
       object.keys = { transforms, volumes: child.models.length > 1 ? volumes : new Map() };
     }
     this.finish(object, trn, parent);

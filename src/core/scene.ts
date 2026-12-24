@@ -1,17 +1,23 @@
 import { SelectionMask } from './selection';
 import { composeTransform } from './transform';
+import type { Quat } from './turn';
 import { VoxelVolume } from './volume';
 
 /**
  * Placement of a node in its parent: integer translation and one of the 48 axis-aligned
  * orientations (index into the orientation table, 0 is identity). Exact on the voxel grid and
  * the same as a .vox transform. See docs/data-model.md, "Scene".
+ *
+ * A free `turn` comes after the orientation, in the parent's axes: a point goes to
+ * turn · orientation · p + (x, y, z). Without one the placement is on the grid and x, y, z are
+ * whole; with one they may be anything, and cells no longer land on cells.
  */
 export interface Transform {
   readonly x: number;
   readonly y: number;
   readonly z: number;
   readonly orientation: number;
+  readonly turn?: Quat;
 }
 
 export const IDENTITY_TRANSFORM: Transform = { x: 0, y: 0, z: 0, orientation: 0 };
@@ -48,6 +54,11 @@ interface NodeBase {
   layer: Layer;
   /** Keys by frame; none for a still node. */
   keys?: AnimationKeys;
+  /**
+   * The point the node turns about, in its own space (whole or half voxels): a door's hinge, an
+   * arm's shoulder. Unset: the middle of its voxels (core/pivot.ts).
+   */
+  pivot?: readonly [number, number, number];
 }
 
 export interface GroupNode extends NodeBase {

@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { alignNodes, dropToGround, originOffset, placeNode, SetOriginCommand } from './arrange';
+import { alignNodes, dropToGround, pivotPlace, placeNode, placePivot } from './arrange';
 import { VoxelDocument } from './document';
 import { quarterTurn } from './orientation';
-import { worldTransform } from './scene';
-import { InsertNodeCommand, worldBounds } from './scene-edit';
-import { cellToWorld } from './transform';
+import { SetPivotCommand, worldPivot } from './pivot';
+import { InsertNodeCommand, turnCentre, turnNodes, worldBounds } from './scene-edit';
+import { localToWorld } from './transform';
+import { axisTurn } from './turn';
 
 function setup() {
   const doc = VoxelDocument.createEmpty();
@@ -39,17 +40,42 @@ describe('arranging', () => {
     expect(worldBounds([b])!.minZ).toBe(-7);
   });
 
-  it('moves the origin without moving the voxels in the world', () => {
+  it('puts the pivot at the bottom, the middle or the selected voxels, and moves nothing', () => {
     const { doc, a } = setup();
     a.transform = { x: 3, y: 0, z: 0, orientation: quarterTurn(1) };
-    const before = cellToWorld(worldTransform(a), 3, 1, 0);
-    const offset = originOffset(a, 'bottom')!;
-    expect(offset).toEqual([2, 0, 0]);
-    doc.history.execute(new SetOriginCommand(a, offset));
-    const [x, y, z] = [3 - offset[0], 1 - offset[1], 0 - offset[2]];
-    expect(a.volume.get(x, y, z)).toBe(2);
-    expect(cellToWorld(worldTransform(a), x, y, z)).toEqual(before);
+    expect(pivotPlace(a, 'bottom')).toEqual([2, 0, 0.5]);
+    expect(pivotPlace(a, 'center')).toEqual([2, 1, 0.5]);
+    expect(pivotPlace(a, 'selection')).toBeNull();
+    a.selection.set(3, 1, 0, true);
+    expect(pivotPlace(a, 'selection')).toEqual([3.5, 1.5, 0.5]);
+    const before = worldBounds([a]);
+    doc.history.execute(new SetPivotCommand(a, [3.5, 1.5, 0.5]));
+    expect(worldBounds([a])).toEqual(before);
+    expect(worldPivot(a)).toEqual(localToWorld(a.transform, 3.5, 1.5, 0.5));
+    placePivot(doc, a, 1, 7);
+    expect(worldPivot(a)[1]).toBe(7);
     doc.history.undo();
-    expect(a.volume.get(3, 1, 0)).toBe(2);
+    doc.history.undo();
+    expect(a.pivot).toBeUndefined();
+  });
+
+  it('turns a node about its own pivot, and several about their middle', () => {
+    const { doc, a, b } = setup();
+    a.pivot = [0, 0, 0.5];
+    const hinge = worldPivot(a);
+    turnNodes(doc, [a], axisTurn(1, 30), turnCentre([a])!, 'Turn');
+    worldPivot(a).forEach((v, i) => {
+      expect(v).toBeCloseTo(hinge[i]!, 9);
+    });
+    expect(a.transform.turn).toBeDefined();
+    // Two more steps of 30° make a quarter: back on the grid, about the same hinge.
+    turnNodes(doc, [a], axisTurn(1, 60), turnCentre([a])!, 'Turn');
+    expect(a.transform.turn).toBeUndefined();
+    expect(a.transform.orientation).toBe(quarterTurn(1));
+    doc.history.undo();
+    doc.history.undo();
+    expect(a.transform).toEqual({ x: 0, y: 0, z: 0, orientation: 0 });
+    const box = worldBounds([a, b])!;
+    expect(turnCentre([a, b])).toEqual([(box.minX + box.maxX + 1) / 2, 3, 2]);
   });
 });
