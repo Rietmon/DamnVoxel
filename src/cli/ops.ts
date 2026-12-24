@@ -10,6 +10,7 @@ import { forEachPlacedVoxel } from '../core/resample';
 import {
   type GroupNode,
   IDENTITY_TRANSFORM,
+  type SceneNode,
   type Transform,
   type VoxelObject,
   worldTransform,
@@ -210,6 +211,11 @@ function target(doc: VoxelDocument, op: Op, state: ApplyState): VoxelObject {
   throw new CliError(
     `the scene has ${objects.length} objects: say which with "object" (or "use" it first)`,
   );
+}
+
+/** The object or group a scene step works on; without a name the same object as for voxels. */
+function nodeOf(doc: VoxelDocument, op: Op, state: ApplyState): SceneNode {
+  return op.object !== undefined ? findNode(doc, op.object) : target(doc, op, state);
 }
 
 /** World cells as cells of an object placed at `t`. */
@@ -531,7 +537,7 @@ function applyOp(doc: VoxelDocument, op: Op, state: ApplyState, report: ApplyRep
       return `program “${object.name}” #${object.id}: ${result.colors.length} voxels${shown ? ` (${shown})` : ''}${logs}`;
     }
     case 'move': {
-      const node = findNode(doc, op.object ?? state.current?.id);
+      const node = nodeOf(doc, op, state);
       const t = node.transform;
       const to = optVec(op, 'to');
       const by = optVec(op, 'by');
@@ -544,14 +550,14 @@ function applyOp(doc: VoxelDocument, op: Op, state: ApplyState, report: ApplyRep
       return `“${node.name}” at ${p.join(', ')}`;
     }
     case 'pivot': {
-      const node = findNode(doc, op.object ?? state.current?.id);
+      const node = nodeOf(doc, op, state);
       const at = field(op, 'at', isPoint, 'three numbers [x, y, z], whole or halves');
       const p = worldToLocal(worldTransform(node), ...at).map((v) => Math.round(v * 2) / 2 || 0);
       doc.history.execute(new SetPivotCommand(node, p as Vec3));
       return `“${node.name}” turns about ${at.join(', ')}`;
     }
     case 'bake': {
-      const node = findNode(doc, op.object ?? state.current?.id);
+      const node = nodeOf(doc, op, state);
       const command = bakeTurns([node]);
       if (!command) return `“${node.name}” is on the grid already`;
       doc.history.execute(command);
@@ -560,7 +566,7 @@ function applyOp(doc: VoxelDocument, op: Op, state: ApplyState, report: ApplyRep
     }
     case 'rotate':
     case 'flip': {
-      const node = findNode(doc, op.object ?? state.current?.id);
+      const node = nodeOf(doc, op, state);
       const a = axis(op);
       if (op.op === 'flip') orientNodes(doc, [node], reflection(a), 'Flip');
       else if (op.degrees !== undefined) {
@@ -574,7 +580,7 @@ function applyOp(doc: VoxelDocument, op: Op, state: ApplyState, report: ApplyRep
       return `“${node.name}” ${op.op === 'flip' ? 'flipped' : 'turned'} about ${'xyz'[a]}`;
     }
     case 'duplicate': {
-      const node = findNode(doc, op.object ?? state.current?.id);
+      const node = nodeOf(doc, op, state);
       const [copy] = duplicateNodes(doc, [node]);
       if (!copy) throw new CliError('nothing to copy');
       if (op.name !== undefined)
@@ -601,7 +607,7 @@ function applyOp(doc: VoxelDocument, op: Op, state: ApplyState, report: ApplyRep
       return `deleted “${node.name}”`;
     }
     case 'rename': {
-      const node = findNode(doc, op.object ?? state.current?.id);
+      const node = nodeOf(doc, op, state);
       const name = str(op, 'name');
       doc.history.execute(new NodePropertyCommand('Rename', node, 'name', name));
       return `#${node.id} is “${name}”`;

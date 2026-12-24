@@ -1,16 +1,7 @@
 import { crc32 } from './zip';
 
-/**
- * PNG writing without a canvas: RGBA, deflate in stored
- * blocks. For small pictures that go into files — the palette strip of an export — where size
- * does not matter and Node must be able to write them too.
- */
-export function encodePng(width: number, height: number, rgba: Uint8Array): Uint8Array {
-  // Scanlines, each with filter 0.
-  const raw = new Uint8Array(height * (width * 4 + 1));
-  for (let y = 0; y < height; y++)
-    raw.set(rgba.subarray(y * width * 4, (y + 1) * width * 4), y * (width * 4 + 1) + 1);
-  // zlib: header, stored blocks of up to 65535 bytes, Adler-32.
+/** The bytes in the zlib format, not compressed: header, stored blocks, Adler-32. */
+function storedZlib(raw: Uint8Array): Uint8Array {
   const blocks = Math.max(1, Math.ceil(raw.length / 65535));
   const z = new Uint8Array(2 + raw.length + blocks * 5 + 4);
   z[0] = 0x78;
@@ -34,6 +25,25 @@ export function encodePng(width: number, height: number, rgba: Uint8Array): Uint
     s2 = (s2 + s1) % 65521;
   }
   new DataView(z.buffer).setUint32(p, ((s2 << 16) | s1) >>> 0);
+  return z;
+}
+
+/**
+ * PNG writing without a canvas: RGBA. Without `deflate` (zlib format) the pixels are stored as
+ * they are: enough for small pictures that go into files, like the palette strip of an export,
+ * and it works anywhere.
+ */
+export function encodePng(
+  width: number,
+  height: number,
+  rgba: Uint8Array,
+  deflate?: (raw: Uint8Array) => Uint8Array,
+): Uint8Array {
+  // Scanlines, each with filter 0.
+  const raw = new Uint8Array(height * (width * 4 + 1));
+  for (let y = 0; y < height; y++)
+    raw.set(rgba.subarray(y * width * 4, (y + 1) * width * 4), y * (width * 4 + 1) + 1);
+  const z = (deflate ?? storedZlib)(raw);
 
   const ihdr = new Uint8Array(13);
   const h = new DataView(ihdr.buffer);

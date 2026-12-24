@@ -276,3 +276,49 @@ describe('help', () => {
     expect(m.run('frobnicate')).toBe(1);
   });
 });
+
+describe('free turns and the new exports', () => {
+  const bar = { op: 'box', from: [0, 0, 0], to: [9, 0, 1], color: 5 };
+
+  it('turns by any angle about a pivot, and bakes the turn into voxels', () => {
+    const m = memoryIo();
+    const code = m.run(
+      'apply',
+      'a.vox',
+      ...ops([bar, { op: 'pivot', at: [0, 0, 0] }, { op: 'rotate', axis: 'y', degrees: 30 }]),
+    );
+    expect(m.err).toEqual([]);
+    expect(code).toBe(0);
+    const o = m.doc('a.vox').scene.objects()[0]!;
+    expect(o.transform.turn).toBeDefined();
+    expect(o.volume.voxelCount).toBe(20);
+    m.run('info', 'a.vox');
+    expect(m.text()).toMatch(/turn/);
+    // A mirror needs voxels on the grid: it says so and saves nothing.
+    expect(m.run('apply', 'a.vox', ...ops({ op: 'mirror', axis: 'x', keep: 'min' }))).toBe(1);
+    expect(m.err.join()).toContain('bake');
+    expect(m.run('apply', 'a.vox', ...ops({ op: 'bake' }))).toBe(0);
+    const baked = m.doc('a.vox').scene.objects()[0]!;
+    expect(baked.transform.turn).toBeUndefined();
+    expect(baked.volume.voxelCount).toBeGreaterThan(14);
+    // Counter-clockwise seen from above: +x goes towards −z.
+    const cells = [...worldCells(m, 'a.vox').keys()].map((k) => k.split(',').map(Number));
+    expect(Math.min(...cells.map((c) => c[2]!))).toBeLessThan(-3);
+  });
+
+  it('writes a colour 3MF and a level', () => {
+    const m = memoryIo();
+    const more = { op: 'box', from: [0, 1, 0], to: [9, 1, 1], color: 80 };
+    m.run('apply', 'a.vox', ...ops([bar, more]));
+    expect(m.run('export', 'a.vox', 'a.3mf')).toBe(0);
+    const xml = new TextDecoder('latin1').decode(m.files.get('a.3mf')!);
+    expect(xml.startsWith('PK')).toBe(true);
+    expect(m.run('export', 'a.vox', 'one.3mf', '--colors', '1')).toBe(0);
+    expect(m.files.get('one.3mf')!.length).toBeLessThan(m.files.get('a.3mf')!.length);
+    expect(m.run('export', 'a.vox', 'lvl.zip')).toBe(0);
+    expect(m.text()).toContain('lvl.voxlevel');
+    expect(m.text()).toContain('models/');
+    expect(m.run('export', 'a.vox', 'smooth.stl', '--smooth')).toBe(0);
+    expect(m.run('export', 'a.vox', 'a.fbx')).toBe(1);
+  });
+});

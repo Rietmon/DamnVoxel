@@ -7,6 +7,7 @@
  */
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
+import { deflateSync } from 'node:zlib';
 import { runnerImport } from 'vite';
 
 const root = join(import.meta.dirname, '..');
@@ -19,6 +20,7 @@ const at = (path: string) => resolve(cwd, path);
 interface CliIo {
   read(path: string): Uint8Array | null;
   write(path: string, bytes: Uint8Array): void;
+  deflate(bytes: Uint8Array): Uint8Array;
   stdin(): string;
   out(text: string): void;
   err(text: string): void;
@@ -41,6 +43,7 @@ const code = runCli(process.argv.slice(2), {
     mkdirSync(dirname(p), { recursive: true });
     writeFileSync(p, bytes);
   },
+  deflate: (bytes) => deflateSync(bytes),
   stdin: () => readFileSync(0, 'utf8'),
   out: (text) => {
     if (text) process.stdout.write(`${text}\n`);

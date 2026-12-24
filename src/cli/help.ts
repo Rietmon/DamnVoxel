@@ -56,10 +56,10 @@ Objects and scene
   {"op":"use", "object":"Roof"}                                     draw into it from now on
   {"op":"move", "object", "to":[x,y,z] | "by":[dx,dy,dz]}           place in the parent
   {"op":"rotate", "object", "axis":"y", "turns":1}                  quarter turns, counter-clockwise
+                                                                    seen from +axis; about its centre
   {"op":"rotate", "object", "axis":"y", "degrees":30}               any angle; the voxels stay as they are
   {"op":"pivot", "object", "at":[x,y,z]}                            the world point it turns about
   {"op":"bake", "object"}                                           free turns become voxels on the grid
-                                                                    seen from +axis; about its centre
   {"op":"flip", "object", "axis":"x"}                               mirror the object in place
   {"op":"duplicate", "object", "name"?, "by":[dx,dy,dz]?}           copy, used next
   {"op":"rename", "object", "name"}

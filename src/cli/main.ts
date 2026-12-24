@@ -26,6 +26,8 @@ export interface CliIo {
   /** The file's bytes, or null when there is none. */
   read(path: string): Uint8Array | null;
   write(path: string, bytes: Uint8Array): void;
+  /** Compresses into the zlib format, for pictures; without it they are bigger. */
+  deflate?(bytes: Uint8Array): Uint8Array;
   /** All of standard input as text. */
   stdin(): string;
   out(text: string): void;
@@ -184,7 +186,7 @@ function render(doc: VoxelDocument, a: Args, io: CliIo, out: string): void {
     ...(objects ? { objects } : {}),
     ...(opt(a, 'columns') ? { columns: intOpt(a, 'columns', 2, 1, 16) } : {}),
   });
-  io.write(out, encodePng(img.width, img.height, img.rgba));
+  io.write(out, encodePng(img.width, img.height, img.rgba, io.deflate));
   io.out(`rendered ${vs.map((v) => v.name).join(', ')} → ${out} (${img.width}×${img.height})`);
 }
 
