@@ -393,7 +393,13 @@ export class ToolController implements ToolContext {
       // After the mirror: mirrored cells get the pattern and shade of where they land.
       patternModifier(object ? this.patternOptions(object) : null),
       base
-        ? shadeModifier(base, palette, s.shade === 'none' ? null : s.shade, s.shadeBy)
+        ? shadeModifier(
+            base,
+            palette,
+            s.shade === 'none' ? null : s.shade,
+            s.shadeBy,
+            s.mixStrength / 100,
+          )
         : (op) => op,
       base && s.colorLock.length > 0 ? colorLockModifier(base, new Set(s.colorLock)) : (op) => op,
       object && s.editMask !== 'all'

@@ -1,6 +1,12 @@
 import { SelectionMask } from '../selection';
 import { SelectionTransaction, type SelectMode, selectModeOf } from '../selection-edit';
-import { boxRegion, clickRegion, insidePolygon, screenRegion } from './select-regions';
+import {
+  boxRegion,
+  clickRegion,
+  insidePolygon,
+  screenRegion,
+  similarColors,
+} from './select-regions';
 import type { Cell } from './shapes';
 import type { OverlaySink, Tool, ToolContext, ToolEvent, ToolHit } from './tool';
 
@@ -203,7 +209,7 @@ function cellOf(hit: ToolHit): Cell {
   return [hit.x, hit.y + 1, hit.z];
 }
 
-/** Click to select a connected solid, a flat face or a patch of one colour (magic wand). */
+/** Click to select a connected solid, a face or a patch of one colour (magic wand). */
 export class RegionSelectTool implements Tool {
   readonly id = 'select-region';
   readonly cursor = 'crosshair';
@@ -214,7 +220,7 @@ export class RegionSelectTool implements Tool {
     if (!object) return;
     if (e.phase === 'hover' || e.phase === 'move') {
       const hit = Number.isFinite(e.x) ? ctx.pick(ctx.rayAt(e.x, e.y)) : null;
-      const mode = ctx.settings.regionMode;
+      const { regionMode: mode, regionStep, regionTolerance } = ctx.settings;
       const key =
         hit && !hit.onPlane
           ? [
@@ -228,24 +234,36 @@ export class RegionSelectTool implements Tool {
           : '';
       if (key !== this.previewKey) {
         this.previewKey = key;
-        ctx.previewSelection(
-          hit && key ? clickRegion(object, hit.x, hit.y, hit.z, hit.face, mode) : null,
-        );
+        ctx.previewSelection(hit && key ? this.region(hit, ctx) : null);
       }
-      const what = mode === 'volume' ? 'connected volume' : mode === 'face' ? 'face' : 'color';
+      const what =
+        mode === 'volume'
+          ? 'connected volume'
+          : mode === 'face'
+            ? `face${regionStep > 0 ? `, steps up to ${regionStep}` : ''}`
+            : `${regionTolerance > 0 ? 'similar ' : ''}color`;
       ctx.hint(`Magic wand: ${what} · ${MODE_HINT}`);
       ctx.requestRender();
       return;
     }
     if (e.phase !== 'down') return;
     const hit = ctx.pick(ctx.rayAt(e.x, e.y));
-    const region =
-      hit && !hit.onPlane
-        ? clickRegion(object, hit.x, hit.y, hit.z, hit.face, ctx.settings.regionMode)
-        : new SelectionMask();
+    const region = hit && !hit.onPlane ? this.region(hit, ctx) : new SelectionMask();
     this.previewKey = '';
     ctx.previewSelection(null);
     commitRegion(ctx, region, selectModeOf(e.shift, e.alt, ctx.settings.selectMode));
+  }
+
+  private region(hit: ToolHit, ctx: ToolContext): SelectionMask {
+    const s = ctx.settings;
+    return clickRegion(hit.object, hit.x, hit.y, hit.z, hit.face, {
+      mode: s.regionMode,
+      step: s.regionStep,
+      colors:
+        s.regionMode === 'color'
+          ? similarColors(ctx.doc.palette, hit.value, s.regionTolerance)
+          : undefined,
+    });
   }
 
   settingsChanged(ctx: ToolContext): void {

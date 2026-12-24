@@ -3,7 +3,7 @@ import { FACE_NORMALS } from '../core/coords';
 import type { VoxelDocument } from '../core/document';
 import { meshForExport, type QuadMesh, smoothMeshForExport } from '../core/export-mesh';
 import { pbrOf } from '../core/materials';
-import { colorDifference } from '../core/palette-edit';
+import { colorDifference } from '../core/oklab';
 import { type Point, pivotOf, worldPivot } from '../core/pivot';
 import { forEachPlacedVoxel } from '../core/resample';
 import {

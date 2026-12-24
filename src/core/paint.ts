@@ -1,5 +1,6 @@
 import { blue, green, type Hsv, hsvToRgb, packRgba, red, rgbToHsv } from './color';
 import type { Modifier } from './modifiers';
+import { fromOklab, toOklab } from './oklab';
 import type { Operation } from './operation';
 import type { Palette } from './palette';
 import type { VolumeReader } from './volume';
@@ -7,7 +8,8 @@ import type { VolumeReader } from './volume';
 /**
  * Painting modifiers. They sit in the modifier chain, so every
  * tool gets them: the colour lock keeps edits on voxels of chosen colours, a shade makes each
- * voxel lighter, darker, warmer or cooler instead of one colour, and a pattern gives each cell a
+ * voxel lighter, darker, warmer or cooler, mixes the colour in or evens it out with the voxels
+ * around instead of laying one colour, and a pattern gives each cell a
  * colour from a ramp by its position (gradient, noise, cells, splatter). `reader` is the model as
  * it was before the gesture, so a stroke passing twice does not shade a voxel twice.
  */
@@ -30,7 +32,11 @@ export function colorLockModifier(
         };
 }
 
-export type Shade = 'lighter' | 'darker' | 'warmer' | 'cooler';
+/** One step of a voxel's own colour. */
+export type ShadeStep = 'lighter' | 'darker' | 'warmer' | 'cooler';
+/** Blend mixes the painted colour into the voxel's own; blur, the colours around it. */
+export type ShadeMix = 'blend' | 'blur';
+export type Shade = ShadeStep | ShadeMix;
 export type ShadeSource = 'palette' | 'hsl';
 
 export const SHADE_TITLES: Record<Shade, string> = {
@@ -38,7 +44,12 @@ export const SHADE_TITLES: Record<Shade, string> = {
   darker: 'Darker',
   warmer: 'Warmer',
   cooler: 'Cooler',
+  blend: 'Blend',
+  blur: 'Blur',
 };
+
+export const isShadeMix = (shade: Shade | 'none'): shade is ShadeMix =>
+  shade === 'blend' || shade === 'blur';
 
 const luma = (c: number) => 0.2126 * red(c) + 0.7152 * green(c) + 0.0722 * blue(c);
 const hsvOf = (c: number) => rgbToHsv(red(c), green(c), blue(c));
@@ -53,7 +64,7 @@ function hueToward(h: number, to: number, by: number): number {
 }
 
 /** How well colour `c` goes the way of `shade` from `from` (> 0: it does). */
-function towards(shade: Shade, from: number, c: number): number {
+function towards(shade: ShadeStep, from: number, c: number): number {
   if (shade === 'lighter') return luma(c) - luma(from);
   if (shade === 'darker') return luma(from) - luma(c);
   const a = hsvOf(from);
@@ -72,7 +83,7 @@ function towards(shade: Shade, from: number, c: number): number {
 export function shadeColor(
   palette: Palette,
   id: number,
-  shade: Shade,
+  shade: ShadeStep,
   source: ShadeSource,
 ): number {
   const from = palette.color(id);
@@ -117,14 +128,115 @@ export function shadeColor(
   return best;
 }
 
+type Lab = [number, number, number];
+
+const labDistance = (a: Lab, b: Lab) =>
+  (a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2;
+
+/** Finds the palette colour a voxel moves to when its colour is drawn towards another one. */
+export class ColorMixer {
+  private readonly ids: readonly number[];
+  private readonly labs = new Map<number, Lab>();
+  private readonly cache = new Map<number, number>();
+
+  constructor(
+    palette: Palette,
+    /** 0…1: how far the colour goes. */
+    private readonly strength: number,
+  ) {
+    this.ids = palette.displayOrder();
+    for (const id of this.ids) this.labs.set(id, toOklab(palette.color(id)));
+  }
+
+  lab(id: number): Lab {
+    return this.labs.get(id) ?? [0, 0, 0];
+  }
+
+  /**
+   * The colour nearest to the mix of `id` and `goal`. The palette rarely has the exact mix, so
+   * only colours nearer to the goal than `id` count: passing again always goes on towards the
+   * goal and never swings back. `id` itself when the palette has no such colour.
+   */
+  toward(id: number, goal: Lab): number {
+    // Goals a hair apart give the same colour: 5 bits a channel are enough to tell them apart.
+    const rgb = fromOklab(goal, 255);
+    const key = (id << 15) | ((red(rgb) >> 3) << 10) | ((green(rgb) >> 3) << 5) | (blue(rgb) >> 3);
+    const known = this.cache.get(key);
+    if (known !== undefined) return known;
+    const from = this.lab(id);
+    const reach = labDistance(from, goal);
+    const mix = from.map((v, i) => v + (goal[i]! - v) * this.strength) as Lab;
+    let best = id;
+    let bestDistance = Number.POSITIVE_INFINITY;
+    for (const c of this.ids) {
+      if (c === id) continue;
+      const lab = this.lab(c);
+      // A colour that only looks a little nearer is not worth a change.
+      if (labDistance(lab, goal) >= reach * 0.98 - 1e-6) continue;
+      const d = labDistance(lab, mix);
+      if (d < bestDistance) {
+        bestDistance = d;
+        best = c;
+      }
+    }
+    this.cache.set(key, best);
+    return best;
+  }
+
+  /** The mean colour of the voxels around a cell, itself included. */
+  around(reader: VolumeReader, x: number, y: number, z: number): Lab {
+    const sum: Lab = [0, 0, 0];
+    let count = 0;
+    for (let dz = -1; dz <= 1; dz++)
+      for (let dy = -1; dy <= 1; dy++)
+        for (let dx = -1; dx <= 1; dx++) {
+          const id = reader.get(x + dx, y + dy, z + dz);
+          if (!id) continue;
+          const lab = this.lab(id);
+          for (let i = 0; i < 3; i++) sum[i] = sum[i]! + lab[i]!;
+          count++;
+        }
+    return count > 0 ? (sum.map((v) => v / count) as Lab) : sum;
+  }
+}
+
+/** Paint draws each voxel towards the painted colour, or towards the colours around it. */
+function mixModifier(
+  reader: VolumeReader,
+  palette: Palette,
+  mix: ShadeMix,
+  strength: number,
+): Modifier {
+  let mixer: ColorMixer | null = null;
+  return (op) =>
+    op.action !== 'paint'
+      ? op
+      : {
+          action: 'paint',
+          forEachCell(visit) {
+            mixer ??= new ColorMixer(palette, strength);
+            const m = mixer;
+            op.forEachCell((x, y, z, color) => {
+              const current = reader.get(x, y, z);
+              if (!current) return;
+              const goal = mix === 'blend' ? m.lab(color) : m.around(reader, x, y, z);
+              visit(x, y, z, m.toward(current, goal));
+            });
+          },
+        };
+}
+
 /** Paint shades each voxel from its own colour instead of laying one colour. */
 export function shadeModifier(
   reader: VolumeReader,
   palette: Palette,
   shade: Shade | null,
   source: ShadeSource,
+  /** Blend and blur: how far the colour goes, 0…1. */
+  strength = 0.5,
 ): Modifier {
   if (!shade) return (op) => op;
+  if (isShadeMix(shade)) return mixModifier(reader, palette, shade, strength);
   const cache = new Map<number, number>();
   return (op) =>
     op.action !== 'paint'

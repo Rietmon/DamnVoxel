@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { packRgba } from './color';
 import { cellsOperation, type Operation } from './operation';
 import {
+  ColorMixer,
   colorLockModifier,
   hash01,
   patternModifier,
@@ -44,6 +45,56 @@ describe('colour lock', () => {
     const add = cellsOperation('add', 9, [5, 0, 0]);
     expect(colorLockModifier(v, new Set([2]))(add)).toBe(add);
     expect(colorLockModifier(v, null)(op)).toBe(op);
+  });
+});
+
+describe('blend and blur', () => {
+  const paint = (v: VoxelVolume, p: Palette, mix: 'blend' | 'blur', color: number, k: number) => {
+    const all = Array.from({ length: 10 }, (_, x) => [x, 0, 0]).flat();
+    const op = shadeModifier(v, p, mix, 'palette', k)(cellsOperation('paint', color, all));
+    for (const [x, y, z, c] of cells(op)) v.set(x!, y!, z!, c!);
+  };
+
+  it('blends towards the painted colour, always onwards, and stops there', () => {
+    const p = palette();
+    const v = new VoxelVolume();
+    v.set(0, 0, 0, 1);
+    const seen: number[] = [];
+    for (let i = 0; i < 5; i++) {
+      paint(v, p, 'blend', 5, 0.5);
+      seen.push(v.get(0, 0, 0));
+    }
+    expect(seen).toEqual([...seen].sort());
+    expect(seen[0]).toBeGreaterThan(1);
+    expect(seen[0]).toBeLessThan(5);
+    expect(seen.at(-1)).toBe(5);
+  });
+
+  it('full strength lays the colour itself', () => {
+    const p = palette();
+    const v = new VoxelVolume();
+    v.set(0, 0, 0, 6);
+    paint(v, p, 'blend', 7, 1);
+    expect(v.get(0, 0, 0)).toBe(7);
+  });
+
+  it('blurs a hard border and leaves an even area alone', () => {
+    const p = palette();
+    const v = new VoxelVolume();
+    for (let x = 0; x < 10; x++) v.set(x, 0, 0, x < 5 ? 1 : 5);
+    paint(v, p, 'blur', 6, 1);
+    const row = Array.from({ length: 10 }, (_, x) => v.get(x, 0, 0));
+    expect(row.slice(0, 4)).toEqual([1, 1, 1, 1]);
+    expect(row.slice(6)).toEqual([5, 5, 5, 5]);
+    expect(row[4]).toBeGreaterThan(1);
+    expect(row[5]).toBeLessThan(5);
+    expect(row[4]!).toBeLessThan(row[5]!);
+  });
+
+  it('keeps a colour the palette has nothing nearer for', () => {
+    const p = palette();
+    const mixer = new ColorMixer(p, 0.5);
+    expect(mixer.toward(5, mixer.lab(5))).toBe(5);
   });
 });
 

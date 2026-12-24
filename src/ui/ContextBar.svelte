@@ -6,6 +6,7 @@
   import { FILL_TITLES, type FillMode } from '../core/tools/fill-tool';
   import { SDF_TITLES, type SdfShape } from '../core/tools/sdf-tool';
   import { SCULPT_TITLES, type SculptDirection, type SculptMode } from '../core/tools/sculpt';
+  import { MAX_REGION_STEP } from '../core/tools/select-regions';
   import { MAX_BRUSH_SIZE } from '../core/tools/stamp';
   import { type BrushMode, TURN_STEPS, type ToolSettings } from '../core/tools/tool';
   import Icon from './Icon.svelte';
@@ -548,6 +549,33 @@
             >
           {/each}
         </div>
+        {#if $settings.regionMode === 'face'}
+          <span class="label">Step</span>
+          <span class="num">
+            <NumberField
+              label="Height of the steps the wand walks over, voxels"
+              tip="Steps up to this high are walked over: stairs, ramps, bumpy ground; 0 — a flat face"
+              value={$settings.regionStep}
+              min={0}
+              max={MAX_REGION_STEP}
+              reset={0}
+              onChange={(v) => set({ regionStep: v })}
+            />
+          </span>
+        {:else if $settings.regionMode === 'color'}
+          <span class="label">Tolerance</span>
+          <span class="num">
+            <NumberField
+              label="How different a color may be"
+              tip="How different a color may be: 0 — the same one only, 10 — its shades, 100 — any"
+              value={$settings.regionTolerance}
+              min={0}
+              max={100}
+              reset={0}
+              onChange={(v) => set({ regionTolerance: v })}
+            />
+          </span>
+        {/if}
       {/if}
       <span class="sep"></span>
       {@render act('select.all', 'All')}

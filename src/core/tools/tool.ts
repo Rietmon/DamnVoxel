@@ -101,6 +101,10 @@ export interface ToolSettings {
   selectMode: SelectMode;
   /** What a magic-wand click selects. */
   regionMode: RegionMode;
+  /** Magic wand, face: steps up to this many voxels high are walked over (0: a flat face). */
+  regionStep: number;
+  /** Magic wand, colour: how different a colour may be, 0 (the same id) to 100. */
+  regionTolerance: number;
   /** Stamp: the piece keeps its own colours (else all in the current colour). */
   stampOwnColor: boolean;
   /** Stamp: the piece stands up from the face it is put on (else always upright). */
@@ -116,6 +120,8 @@ export interface ToolSettings {
   /** Paint shades each voxel instead of laying the colour. */
   shade: Shade | 'none';
   shadeBy: ShadeSource;
+  /** Blend and blur: how far the colour goes, percent. */
+  mixStrength: number;
   /** How added and painted voxels get their colours: one, or a pattern over a ramp. */
   paintPattern: PaintPattern;
   /** Noise and cell size of a pattern, voxels. */
@@ -157,6 +163,8 @@ export const DEFAULT_TOOL_SETTINGS: ToolSettings = {
   mirror: DEFAULT_MIRROR,
   selectMode: 'replace',
   regionMode: 'volume',
+  regionStep: 0,
+  regionTolerance: 0,
   stampOwnColor: true,
   stampAlign: true,
   stampTurn: 0,
@@ -165,6 +173,7 @@ export const DEFAULT_TOOL_SETTINGS: ToolSettings = {
   colorLock: [],
   shade: 'none',
   shadeBy: 'palette',
+  mixStrength: 50,
   paintPattern: 'solid',
   patternScale: 6,
   gradientAxis: 1,

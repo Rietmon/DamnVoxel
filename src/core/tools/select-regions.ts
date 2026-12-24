@@ -1,7 +1,9 @@
-import { CHUNK_SIZE, CHUNK_VOLUME, FACE_NORMALS, keyX, keyY, keyZ } from '../coords';
+import { CHUNK_SIZE, CHUNK_VOLUME, FACE_NORMALS, faceAxis, keyX, keyY, keyZ } from '../coords';
+import { colorDifference } from '../oklab';
+import type { Palette } from '../palette';
 import type { VoxelObject } from '../scene';
 import { MASK_WORDS, SelectionMask } from '../selection';
-import { faceRegion } from './face';
+import type { VolumeReader } from '../volume';
 import type { Cell } from './shapes';
 
 /** Projects an object-local point to viewport pixels; false when it is behind the camera. */
@@ -106,9 +108,66 @@ export function insidePolygon(points: readonly [number, number][], x: number, y:
 
 export type RegionMode = 'volume' | 'face' | 'color';
 
+/** The highest step the wand can be told to walk over, voxels. */
+export const MAX_REGION_STEP = 32;
+
+export interface RegionOptions {
+  mode: RegionMode;
+  /** Face: how high a step the region walks over. */
+  step?: number;
+  /** Colour: palette ids that count as the clicked colour. */
+  colors?: ReadonlySet<number>;
+}
+
+/** The palette ids that look like `id`, within `tolerance` (core/oklab.ts, colorDifference). */
+export function similarColors(palette: Palette, id: number, tolerance: number): Set<number> {
+  const like = new Set([id]);
+  if (tolerance <= 0) return like;
+  const color = palette.color(id);
+  for (const other of palette.displayOrder())
+    if (colorDifference(palette.color(other), color) <= tolerance) like.add(other);
+  return like;
+}
+
 /**
- * The region of a click: the connected solid (6-connected), the connected flat face, or the
- * connected voxels of the same colour.
+ * The face around a surface voxel that goes on over steps up to `step` high: stairs, ramps and
+ * bumpy ground. Each way leads to the surface cell of the next column that is nearest in height.
+ */
+function steppedFace(volume: VolumeReader, seed: Cell, face: number, step: number): SelectionMask {
+  const region = new SelectionMask();
+  const n = FACE_NORMALS[face]!;
+  const axis = faceAxis(face);
+  const filled = (c: readonly number[], up: number) =>
+    volume.get(c[0]! + n[0] * up, c[1]! + n[1] * up, c[2]! + n[2] * up) !== 0;
+  if (!filled(seed, 0) || filled(seed, 1)) return region;
+  const stack: Cell[] = [seed];
+  region.set(...seed, true);
+  while (stack.length > 0 && region.count < MAX_CONNECTED) {
+    const c = stack.pop()!;
+    for (const [i, side] of FACE_NORMALS.entries()) {
+      if (faceAxis(i) === axis) continue;
+      const next = [c[0] + side[0], c[1] + side[1], c[2] + side[2]] as const;
+      let up = 0;
+      if (filled(next, 0)) {
+        // Up the wall, as long as there is room to climb on this side of it.
+        while (up <= step && filled(next, up + 1) && !filled(c, up + 1)) up++;
+        if (up > step || filled(next, up + 1)) continue;
+      } else {
+        while (up > -step && !filled(next, up)) up--;
+        if (!filled(next, up)) continue;
+      }
+      const cell: Cell = [next[0] + n[0] * up, next[1] + n[1] * up, next[2] + n[2] * up];
+      if (region.has(...cell)) continue;
+      region.set(...cell, true);
+      stack.push(cell);
+    }
+  }
+  return region;
+}
+
+/**
+ * The region of a click: the connected solid (6-connected), the connected face, flat or over
+ * steps, or the connected voxels of the same or a similar colour.
  */
 export function clickRegion(
   object: VoxelObject,
@@ -116,18 +175,13 @@ export function clickRegion(
   y: number,
   z: number,
   face: number,
-  mode: RegionMode,
+  { mode, step = 0, colors }: RegionOptions,
 ): SelectionMask {
   const region = new SelectionMask();
   const volume = object.volume;
   const seed = volume.get(x, y, z);
   if (seed === 0) return region;
-  if (mode === 'face') {
-    const cells = faceRegion(volume, x, y, z, face, false);
-    for (let i = 0; i < cells.length; i += 4)
-      region.set(cells[i]!, cells[i + 1]!, cells[i + 2]!, true);
-    return region;
-  }
+  if (mode === 'face') return steppedFace(volume, [x, y, z], face, step);
   const stack: number[] = [x, y, z];
   region.set(x, y, z, true);
   while (stack.length > 0 && region.count < MAX_CONNECTED) {
@@ -140,7 +194,7 @@ export function clickRegion(
       const pz = cz + nz;
       if (region.has(px, py, pz)) continue;
       const v = volume.get(px, py, pz);
-      if (v === 0 || (mode === 'color' && v !== seed)) continue;
+      if (v === 0 || (mode === 'color' && v !== seed && !colors?.has(v))) continue;
       region.set(px, py, pz, true);
       stack.push(px, py, pz);
     }

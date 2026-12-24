@@ -1,3 +1,4 @@
+import { MAX_REGION_STEP } from '../core/tools/select-regions';
 import { MAX_BRUSH_SIZE } from '../core/tools/stamp';
 import { type ToolSettings, TURN_STEPS } from '../core/tools/tool';
 import { DEFAULT_VIEW } from '../render/renderer';
@@ -73,6 +74,7 @@ export function rememberPreferences(editor: Editor): () => void {
         ropeSlack: s.ropeSlack,
         ropeThickness: s.ropeThickness,
         shadeBy: s.shadeBy,
+        mixStrength: s.mixStrength,
         paintPattern: s.paintPattern,
         patternScale: s.patternScale,
         gradientAxis: s.gradientAxis,
@@ -84,6 +86,8 @@ export function rememberPreferences(editor: Editor): () => void {
         faceByColor: s.faceByColor,
         selectMode: s.selectMode,
         regionMode: s.regionMode,
+        regionStep: s.regionStep,
+        regionTolerance: s.regionTolerance,
         turnStep: s.turnStep,
       }),
       allowed: (s) => ({
@@ -99,6 +103,7 @@ export function rememberPreferences(editor: Editor): () => void {
         ropeSlack: Math.max(1, Math.min(3, s.ropeSlack)),
         ropeThickness: Math.max(1, Math.min(16, s.ropeThickness)),
         shadeBy: oneOf(s.shadeBy, ['palette', 'hsl'], 'palette'),
+        mixStrength: Math.max(5, Math.min(100, s.mixStrength)),
         paintPattern: oneOf(
           s.paintPattern,
           ['solid', 'gradient', 'random', 'perlin', 'worley', 'voronoi', 'splatter'],
@@ -112,6 +117,8 @@ export function rememberPreferences(editor: Editor): () => void {
         sculptDirection: oneOf(s.sculptDirection, ['normal', 'up', 'all'], 'normal'),
         selectMode: oneOf(s.selectMode, ['replace', 'add', 'subtract', 'intersect'], 'replace'),
         regionMode: oneOf(s.regionMode, ['volume', 'face', 'color'], 'volume'),
+        regionStep: Math.max(0, Math.min(MAX_REGION_STEP, Math.round(s.regionStep))),
+        regionTolerance: Math.max(0, Math.min(100, s.regionTolerance)),
         turnStep: oneOf(s.turnStep, TURN_STEPS, 90),
       }),
     }),

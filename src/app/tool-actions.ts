@@ -1,7 +1,7 @@
 import { type MirrorSettings, mirrorCenterOf, toggleKeel } from '../core/mirror';
 import type { EditAction } from '../core/operation';
 import { composeOrientation, quarterTurn, reflection } from '../core/orientation';
-import { PATTERN_TITLES, type PaintPattern, SHADE_TITLES } from '../core/paint';
+import { PATTERN_TITLES, type PaintPattern, SHADE_TITLES, type Shade } from '../core/paint';
 import { MAX_BRUSH_SIZE } from '../core/tools/stamp';
 import type { BrushMode, StrokeLock } from '../core/tools/tool';
 import type { Action } from './actions';
@@ -202,7 +202,7 @@ export function toolActions(editor: Editor): Action[] {
       },
       checked: () => tools.settings.colorLock.length > 0,
     },
-    ...(['none', 'lighter', 'darker', 'warmer', 'cooler'] as const).map(
+    ...(['none', ...(Object.keys(SHADE_TITLES) as Shade[])] as const).map(
       (shade): Action => ({
         id: `paint.shade.${shade}`,
         title:

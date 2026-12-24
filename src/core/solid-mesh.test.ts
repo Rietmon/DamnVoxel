@@ -27,12 +27,12 @@ function volumeOf(t: Triangles): number {
   return v / 6;
 }
 
-/** A lumpy blob over several chunks, in a few colours. */
+/** A lumpy blob over chunk borders along x and z, in a few colours. */
 function blob(): VoxelVolume {
   const v = new VoxelVolume();
-  for (let x = -20; x < 40; x++)
+  for (let x = -5; x < 37; x++)
     for (let y = 0; y < 14; y++)
-      for (let z = 20; z < 44; z++)
+      for (let z = 27; z < 37; z++)
         if ((x * 7 + y * 13 + z * 5) % 11 > y / 2)
           v.set(x, y, z, 1 + (((x >> 2) + (y >> 1) + (z >> 3)) & 3));
   return v;

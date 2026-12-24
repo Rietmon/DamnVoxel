@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { blue, green, packRgba, red } from './color';
 import { VoxelDocument } from './document';
+import { blendColor } from './oklab';
 import {
-  blendColor,
   duplicateEntries,
   inDisplayOrder,
   movedOrder,

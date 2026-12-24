@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { Editor } from '../app/editor';
   import { toHex } from '../core/color';
-  import { PATTERN_TITLES, type PaintPattern, SHADE_TITLES, type Shade } from '../core/paint';
+  import { isShadeMix, PATTERN_TITLES, type PaintPattern, SHADE_TITLES, type Shade } from '../core/paint';
   import NumberField from './NumberField.svelte';
 
   interface Props {
@@ -104,7 +104,28 @@
         >
       {/each}
     </div>
-    {#if $settings.shade !== 'none'}
+    {#if isShadeMix($settings.shade)}
+      <label class="row">
+        <span>Strength, %</span>
+        <span class="num">
+          <NumberField
+            label="Strength, %"
+            value={$settings.mixStrength}
+            min={5}
+            max={100}
+            step={5}
+            reset={50}
+            onChange={(v) => set({ mixStrength: v })}
+          />
+        </span>
+      </label>
+      <p class="note">
+        {$settings.shade === 'blend'
+          ? 'Every voxel moves from its own color to the current one. Pass again to go further.'
+          : 'Every voxel moves to the average color around it: soft borders between colors.'}
+        The result is always a color of the palette, so a richer palette gives a smoother one.
+      </p>
+    {:else if $settings.shade !== 'none'}
       <div class="seg wide" role="radiogroup" aria-label="Where the tone comes from">
         <button
           type="button"
