@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { FACE_POS_Y } from '../coords';
+import { FACE_POS_X, FACE_POS_Y } from '../coords';
 import { executeOperation } from '../operation';
 import { VoxelVolume } from '../volume';
 import { type SculptOptions, sculpt } from './sculpt';
 import { SculptTool } from './sculpt-tool';
+import { patternFromVolume } from './stamp-tool';
 import { RecordingSink, TestContext } from './test-context';
 
 /** A 9 × 9 slab, 3 thick (y 0…2), colour 4, with one spike at (4, 3, 4) and a dent at (2, 2, 2). */
@@ -32,6 +33,7 @@ function run(v: VoxelVolume, center: [number, number, number], o: Partial<Sculpt
     set: (x: number, y: number, z: number, c: number) => v.set(x, y, z, c),
   };
   executeOperation(edit.erase, write);
+  executeOperation(edit.paint, write);
   executeOperation(edit.add, write);
   return edit;
 }
@@ -68,6 +70,60 @@ describe('sculpt', () => {
     run(v, [3, 2, 3], { mode: 'flatten', size: 7, anchor: [3, 2, 3] });
     expect(v.get(4, 3, 4)).toBe(0);
     expect(v.get(2, 2, 2)).toBe(4);
+  });
+
+  it('closes cracks and holes narrower than the brush, not wider ones', () => {
+    const v = new VoxelVolume();
+    // A slab with a crack two wide at x 4…5 and an open end beyond x 9.
+    for (let x = 0; x < 10; x++)
+      for (let z = 0; z < 9; z++) if (x < 4 || x > 5) v.set(x, 0, z, x < 4 ? 4 : 6);
+    run(v, [3, 0, 4], { mode: 'bridge', size: 1 });
+    expect(v.get(4, 0, 4)).toBe(0);
+    const edit = run(v, [3, 0, 4], { mode: 'bridge', size: 5 });
+    // Each side gives the colour of the nearer wall; nothing outside the ball changes.
+    expect([v.get(4, 0, 4), v.get(5, 0, 4)]).toEqual([4, 6]);
+    expect(v.get(4, 0, 8)).toBe(0);
+    expect(v.get(4, 1, 4)).toBe(0);
+    expect(edit.count).toBeGreaterThan(0);
+    // An open edge has no wall on the other side.
+    run(v, [9, 0, 4], { mode: 'bridge', size: 7 });
+    expect(v.get(10, 0, 4)).toBe(0);
+  });
+
+  it('presses a relief into the layer it stands on and keeps its colours', () => {
+    const v = slab();
+    v.set(4, 4, 4, 9);
+    for (let y = 3; y < 15; y++) v.set(5, y, 5, 7);
+    run(v, [4, 4, 4], { mode: 'press', size: 5, anchor: [0, 2, 0] });
+    expect([v.get(4, 2, 4), v.get(4, 3, 4), v.get(4, 4, 4)]).toEqual([9, 0, 0]);
+    // Taller than the brush: a tower is not a relief.
+    expect(v.get(5, 3, 5)).toBe(7);
+    expect(v.get(5, 2, 5)).toBe(4);
+  });
+
+  it('lays the stamp over the surface side by side', () => {
+    const piece = new VoxelVolume();
+    // A 2 × 2 tile: one bump, the rest flat, one hole.
+    piece.set(0, 0, 0, 1);
+    piece.set(0, 1, 0, 2);
+    piece.set(1, 0, 0, 3);
+    piece.set(1, 0, 1, 3);
+    const texture = patternFromVolume(piece, 'tile')!;
+    const v = slab();
+    v.set(4, 3, 4, 0);
+    run(v, [4, 2, 4], { mode: 'texture', size: 30, texture });
+    expect([v.get(4, 2, 4), v.get(4, 3, 4)]).toEqual([1, 2]);
+    expect([v.get(6, 2, 6), v.get(6, 3, 6)]).toEqual([1, 2]);
+    expect([v.get(5, 2, 4), v.get(5, 3, 4)]).toEqual([3, 0]);
+    expect([v.get(4, 2, 5), v.get(4, 3, 5)]).toEqual([4, 0]);
+    // On a wall it stands out sideways, and nothing else changes.
+    const wall = slab();
+    run(wall, [8, 1, 4], { mode: 'texture', size: 30, face: FACE_POS_X, texture });
+    let bumps = 0;
+    for (let y = 0; y < 3; y++) for (let z = 0; z < 9; z++) if (wall.get(9, y, z)) bumps++;
+    expect(bumps).toBeGreaterThan(4);
+    expect(wall.get(4, 4, 4)).toBe(0);
+    expect(run(slab(), [4, 2, 4], { mode: 'texture', size: 5 }).count).toBe(0);
   });
 
   it('puts bumps on some surface cells, the same ones every time', () => {
@@ -128,6 +184,25 @@ describe('SculptTool', () => {
     const none = new RecordingSink();
     tool.overlay(none, ctx);
     expect(none.calls.cellBox).toBeUndefined();
+  });
+
+  it('asks for a piece before it lays a texture', () => {
+    const ctx = new TestContext();
+    slab(ctx.object.volume);
+    ctx.settings = { ...ctx.settings, sculptMode: 'texture', brushSize: 3 };
+    new SculptTool().handle(ctx.event('hover', 6, 6), ctx);
+    expect(ctx.lastHint).toContain('take a piece first');
+    expect(ctx.ghostMode).toBeNull();
+    const piece = new VoxelVolume();
+    piece.set(0, 0, 0, 8);
+    const texture = patternFromVolume(piece, 'dot');
+    const tool = new SculptTool(() => texture);
+    tool.handle(ctx.event('hover', 6, 6), ctx);
+    expect(ctx.ghostMode).toBe('paint');
+    tool.handle(ctx.event('down', 6, 6), ctx);
+    tool.handle(ctx.event('up', 6, 6), ctx);
+    expect(ctx.object.volume.get(6, 2, 6)).toBe(8);
+    expect(ctx.doc.history.undoLabel).toBe('Texture');
   });
 
   it('takes the colour of the brush when asked to', () => {

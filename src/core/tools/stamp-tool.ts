@@ -67,7 +67,7 @@ export function patternFromVolume(volume: VoxelVolume, name: string): Pattern | 
 }
 
 /** Turns that bring the pattern's up (+Y) onto each face normal, by face index. */
-const UP_TO_FACE: readonly number[] = FACE_NORMALS.map((n) => {
+export const UP_TO_FACE: readonly number[] = FACE_NORMALS.map((n) => {
   const [x, y, z] = n;
   // Row-major rotations taking +Y to the normal.
   const m =

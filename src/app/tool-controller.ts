@@ -118,7 +118,7 @@ export class ToolController implements ToolContext {
     for (const tool of [
       new BrushTool(),
       this.stamp,
-      new SculptTool(),
+      new SculptTool(() => this.stamp.pattern),
       new FaceTool(),
       ...shapes.map((k) => new ShapeTool(k)),
       new SdfTool(),

@@ -1,3 +1,4 @@
+import { SCULPT_TITLES, type SculptMode } from '../core/tools/sculpt';
 import { MAX_REGION_STEP } from '../core/tools/select-regions';
 import { MAX_BRUSH_SIZE } from '../core/tools/stamp';
 import { type ToolSettings, TURN_STEPS } from '../core/tools/tool';
@@ -113,7 +114,7 @@ export function rememberPreferences(editor: Editor): () => void {
         gradientAxis: oneOf(s.gradientAxis, [0, 1, 2], 1),
         sdfShape: oneOf(s.sdfShape, ['sphere', 'box', 'stroke'], 'sphere'),
         sdfBlend: Math.max(0, Math.min(16, s.sdfBlend)),
-        sculptMode: oneOf(s.sculptMode, ['grow', 'erode', 'smooth', 'bumps', 'flatten'], 'grow'),
+        sculptMode: oneOf(s.sculptMode, Object.keys(SCULPT_TITLES) as SculptMode[], 'grow'),
         sculptDirection: oneOf(s.sculptDirection, ['normal', 'up', 'all'], 'normal'),
         selectMode: oneOf(s.selectMode, ['replace', 'add', 'subtract', 'intersect'], 'replace'),
         regionMode: oneOf(s.regionMode, ['volume', 'face', 'color'], 'volume'),

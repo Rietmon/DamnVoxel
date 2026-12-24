@@ -1,9 +1,19 @@
 import type { Vec3i } from '../coords';
+import type { Operation } from '../operation';
 import type { PickSource } from '../picking';
 import { isHidden, isLocked } from '../scene';
 import { VoxelTransaction } from '../voxel-edit';
 import { SCULPT_TITLES, type SculptMode, type SculptOptions, sculpt } from './sculpt';
+import type { Pattern } from './stamp-tool';
 import type { OverlaySink, Tool, ToolContext, ToolEvent, ToolHit } from './tool';
+
+function isEmpty(op: Operation): boolean {
+  let empty = true;
+  op.forEachCell(() => {
+    empty = false;
+  });
+  return empty;
+}
 
 /** Shift flips growing and eroding, as it flips adding and erasing for the brush. */
 function effectiveMode(mode: SculptMode, shift: boolean): SculptMode {
@@ -26,6 +36,11 @@ export class SculptTool implements Tool {
   private mode: SculptMode = 'grow';
   private hover: ToolHit | null = null;
   private lastCell = '';
+
+  constructor(
+    /** The piece the texture mode lays: the stamp's. */
+    private readonly texture: () => Pattern | null = () => null,
+  ) {}
 
   handle(e: ToolEvent, ctx: ToolContext): void {
     switch (e.phase) {
@@ -91,6 +106,7 @@ export class SculptTool implements Tool {
       face: first.face,
       anchor: [first.x, first.y, first.z],
       color: s.sculptUseColor ? s.color : null,
+      texture: this.texture(),
     };
   }
 
@@ -110,10 +126,18 @@ export class SculptTool implements Tool {
       return;
     }
     const edit = sculpt(object.volume, [hit.x, hit.y, hit.z], this.options(hit, ctx));
+    if (this.mode === 'texture' && !this.texture()) {
+      ctx.preview(null);
+      ctx.hint('Texture: take a piece first — select it and press “Take from selection”');
+      return;
+    }
     // Show what goes away when nothing comes in (erosion), else what comes in.
-    const adds = this.mode === 'erode' || this.mode === 'flatten' ? null : edit.add;
-    ctx.preview(adds ?? edit.erase, adds ? 'add' : 'erase');
-    ctx.hint(`${SCULPT_TITLES[this.mode]} · Shift — reverse · [ ] — size`);
+    const takes = this.mode === 'erode' || this.mode === 'flatten' || this.mode === 'press';
+    if (takes) ctx.preview(edit.erase, 'erase');
+    else if (this.mode === 'texture' && isEmpty(edit.add)) ctx.preview(edit.paint, 'paint');
+    else ctx.preview(edit.add, 'add');
+    const reverse = this.mode === 'grow' || this.mode === 'erode' ? ' · Shift — reverse' : '';
+    ctx.hint(`${SCULPT_TITLES[this.mode]}${reverse} · [ ] — size`);
     ctx.requestRender();
   }
 
@@ -147,6 +171,7 @@ export class SculptTool implements Tool {
     const center: Vec3i = [hit.x, hit.y, hit.z];
     const edit = sculpt(base.volume, center, this.options(this.first, ctx));
     ctx.apply(edit.erase, tx);
+    ctx.apply(edit.paint, tx);
     ctx.apply(edit.add, tx);
     ctx.requestRender();
   }

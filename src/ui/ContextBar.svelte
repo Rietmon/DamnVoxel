@@ -5,7 +5,7 @@
   import { CURVE_TITLES, type CurveMode } from '../core/tools/curve-tool';
   import { FILL_TITLES, type FillMode } from '../core/tools/fill-tool';
   import { SDF_TITLES, type SdfShape } from '../core/tools/sdf-tool';
-  import { SCULPT_TITLES, type SculptDirection, type SculptMode } from '../core/tools/sculpt';
+  import { SCULPT_TIPS, SCULPT_TITLES, type SculptDirection, type SculptMode } from '../core/tools/sculpt';
   import { MAX_REGION_STEP } from '../core/tools/select-regions';
   import { MAX_BRUSH_SIZE } from '../core/tools/stamp';
   import { type BrushMode, TURN_STEPS, type ToolSettings } from '../core/tools/tool';
@@ -85,6 +85,8 @@
   ]);
   const SIZED = new Set(['brush', 'line', 'sculpt', 'curve']);
   const SCULPT_MODES = Object.keys(SCULPT_TITLES) as SculptMode[];
+  /** Modes that go in a direction. */
+  const DIRECTED = new Set<SculptMode>(['grow', 'erode', 'bumps']);
   const FILL_MODES = Object.keys(FILL_TITLES) as FillMode[];
   const SDF_SHAPES = Object.keys(SDF_TITLES) as SdfShape[];
   const SOLID = new Set(['box', 'sphere', 'cylinder']);
@@ -286,23 +288,41 @@
     {#if $toolId === 'sculpt'}
       <select
         class="select"
-        aria-label="Where it grows"
-        data-tip="Where to grow and where to take away from"
-        value={$settings.sculptDirection}
-        onchange={(e) => set({ sculptDirection: e.currentTarget.value as SculptDirection })}
+        aria-label="What the sculpt does"
+        data-tip={SCULPT_TIPS[$settings.sculptMode]}
+        value={$settings.sculptMode}
+        onchange={(e) => set({ sculptMode: e.currentTarget.value as SculptMode })}
       >
-        <option value="normal">Along the normal</option>
-        <option value="up">Up</option>
-        <option value="all">All directions</option>
+        {#each SCULPT_MODES as m (m)}<option value={m}>{SCULPT_TITLES[m]}</option>{/each}
       </select>
-      <button
-        type="button"
-        class="btn"
-        class:on={$settings.sculptUseColor}
-        aria-pressed={$settings.sculptUseColor}
-        data-tip="New voxels get the current color, not the color of their neighbors"
-        onclick={() => set({ sculptUseColor: !$settings.sculptUseColor })}>Current color</button
-      >
+      {#if DIRECTED.has($settings.sculptMode)}
+        <select
+          class="select"
+          aria-label="Where it grows"
+          data-tip="Where to grow and where to take away from"
+          value={$settings.sculptDirection}
+          onchange={(e) => set({ sculptDirection: e.currentTarget.value as SculptDirection })}
+        >
+          <option value="normal">Along the normal</option>
+          <option value="up">Up</option>
+          <option value="all">All directions</option>
+        </select>
+      {/if}
+      {#if $settings.sculptMode === 'texture'}
+        {@render act('stamp.fromSelection', 'Take from selection')}
+        {#if $stampInfo}
+          <span class="label" data-tip="What covers the surface: the stamp">{$stampInfo.name} · {$stampInfo.size.join('×')}</span>
+        {/if}
+      {:else if $settings.sculptMode !== 'erode'}
+        <button
+          type="button"
+          class="btn"
+          class:on={$settings.sculptUseColor}
+          aria-pressed={$settings.sculptUseColor}
+          data-tip="New voxels get the current color, not the color of their neighbors"
+          onclick={() => set({ sculptUseColor: !$settings.sculptUseColor })}>Current color</button
+        >
+      {/if}
     {/if}
     {#if $toolId === 'brush'}
       <select
@@ -324,20 +344,6 @@
       >
         {#each LOCKS as l (l.value)}<option value={l.value}>{l.label}</option>{/each}
       </select>
-    {/if}
-    {#if $toolId === 'sculpt'}
-      <span class="sep"></span>
-      <div class="seg accent" role="radiogroup" aria-label="What the sculpt does">
-        {#each SCULPT_MODES as m (m)}
-          <button
-            type="button"
-            role="radio"
-            aria-checked={$settings.sculptMode === m}
-            class:on={$settings.sculptMode === m}
-            onclick={() => set({ sculptMode: m })}>{SCULPT_TITLES[m]}</button
-          >
-        {/each}
-      </div>
     {/if}
     {#if $toolId === 'stamp'}
       <span class="sep"></span>
