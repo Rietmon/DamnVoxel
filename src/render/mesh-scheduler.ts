@@ -1,9 +1,10 @@
 import { keyX, keyY, keyZ } from '../core/coords';
-import { buildPadded, buildSmooth, createPaddedBuffer } from '../core/padded';
+import { buildPadded, createPaddedBuffer } from '../core/padded';
 import type { VoxelObject } from '../core/scene';
 import type { LocalClip } from '../core/slice';
 import { meshChunk, meshScratch } from '../kernels/mesher';
-import { meshSmooth, SMOOTH_VOLUME } from '../kernels/smooth';
+
+type SmoothMeshing = typeof import('./smooth-meshing');
 
 /** Where finished meshes go: the GPU store in the app, a fake in tests. */
 export interface MeshSink {
@@ -61,6 +62,9 @@ export class MeshScheduler {
 
   /** The view slice as each object sees it: hidden cells are meshed as empty. */
   clipFor: (object: VoxelObject) => LocalClip | null = () => null;
+
+  /** The code of the smooth surface, once loaded; without it everything is cubes. */
+  smoothing: SmoothMeshing | null = null;
 
   /** Objects shown with the smooth surface instead of cubes. */
   smoothFor: (object: VoxelObject) => boolean = () => false;
@@ -165,10 +169,10 @@ export class MeshScheduler {
 
   private meshNow(object: VoxelObject, key: number): void {
     this.versions.get(object)?.delete(key);
-    const smooth = this.smoothFor(object);
+    const smooth = this.smoothFor(object) ? this.smoothing : null;
     let block = this.syncPadded;
     if (smooth) {
-      this.syncSmooth ??= new Uint16Array(SMOOTH_VOLUME);
+      this.syncSmooth ??= new Uint16Array(smooth.SMOOTH_VOLUME);
       block = this.syncSmooth;
     }
     if (!this.fill(object, key, block, smooth)) {
@@ -176,21 +180,27 @@ export class MeshScheduler {
       return;
     }
     const out = meshScratch();
-    const quads = smooth ? meshSmooth(block, out) : meshChunk(block, out);
-    this.sink.upload(object, key, out, quads, smooth);
+    const quads = smooth ? smooth.meshSmooth(block, out) : meshChunk(block, out);
+    this.sink.upload(object, key, out, quads, smooth !== null);
   }
 
-  private fill(object: VoxelObject, key: number, block: Uint16Array, smooth: boolean): boolean {
-    const build = smooth ? buildSmooth : buildPadded;
+  private fill(
+    object: VoxelObject,
+    key: number,
+    block: Uint16Array,
+    smooth: SmoothMeshing | null,
+  ): boolean {
+    const build = smooth ? smooth.buildSmooth : buildPadded;
     return build(object.volume, keyX(key), keyY(key), keyZ(key), block, this.clipFor(object));
   }
 
   private dispatch(object: VoxelObject, key: number): void {
     const version = this.versions.get(object)?.get(key);
     if (version === undefined) return;
-    const smooth = this.smoothFor(object);
+    const smooth = this.smoothFor(object) ? this.smoothing : null;
     const spare = smooth ? this.spareSmooth : this.spare;
-    const padded = spare.pop() ?? (smooth ? new Uint16Array(SMOOTH_VOLUME) : createPaddedBuffer());
+    const padded =
+      spare.pop() ?? (smooth ? new Uint16Array(smooth.SMOOTH_VOLUME) : createPaddedBuffer());
     if (!this.fill(object, key, padded, smooth)) {
       spare.push(padded);
       this.versions.get(object)?.delete(key);
@@ -206,7 +216,7 @@ export class MeshScheduler {
         const versions = this.versions.get(object);
         if (versions?.get(key) === version) {
           versions.delete(key);
-          this.sink.upload(object, key, result.vertices, result.quads, smooth);
+          this.sink.upload(object, key, result.vertices, result.quads, smooth !== null);
         }
         this.onAsyncResult();
       },

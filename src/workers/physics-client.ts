@@ -1,4 +1,4 @@
-import { type SimInput, simulate } from '../kernels/verlet';
+import type { SimInput } from '../kernels/verlet';
 
 /**
  * Runs particle simulations off the main thread (ropes, cloth): one worker, started on first
@@ -10,7 +10,9 @@ export class PhysicsWorker {
   private readonly waiting = new Map<number, (positions: Float32Array) => void>();
 
   run(input: SimInput): Promise<Float32Array> {
-    if (typeof Worker === 'undefined') return Promise.resolve(simulate(input));
+    // The engine itself lives in the worker; without workers it loads here.
+    if (typeof Worker === 'undefined')
+      return import('../kernels/verlet').then(({ simulate }) => simulate(input));
     if (!this.worker) {
       this.worker = new Worker(new URL('./physics.worker.ts', import.meta.url), {
         type: 'module',

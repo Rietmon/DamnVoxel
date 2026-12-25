@@ -232,10 +232,19 @@ export class Renderer {
   }
 
   private smooth = false;
+  private smoothLoad: Promise<void> | null = null;
 
   /** Shows the scene with its smooth surface, or as cubes. Tool previews stay cubes. */
   setSmooth(on: boolean): void {
     if (this.smooth === on) return;
+    if (on && !this.scheduler.smoothing) {
+      // Its code loads on first use; a frame follows when it is there.
+      this.smoothLoad ??= import('./smooth-meshing').then((code) => {
+        this.scheduler.smoothing = code;
+        this.wake();
+      });
+      return;
+    }
     this.smooth = on;
     for (const object of this.objects)
       this.scheduler.invalidate(object, object.volume.chunkKeys(), false);

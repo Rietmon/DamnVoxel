@@ -7,7 +7,8 @@ import {
   smoothOffsets,
 } from '../kernels/smooth';
 import { keyX, keyY, keyZ } from './coords';
-import { buildPadded, buildSmooth, createPaddedBuffer } from './padded';
+import { buildPadded, createPaddedBuffer } from './padded';
+import { buildSmooth } from './padded-smooth';
 import type { VoxelVolume } from './volume';
 
 /**

@@ -60,6 +60,8 @@ export default defineConfig({
       },
     }),
   ],
+  // Module workers, so that they too can load a part of their code on demand.
+  worker: { format: 'es' },
   build: {
     target: 'es2022',
     sourcemap: true,

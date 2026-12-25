@@ -84,11 +84,10 @@ import { DEFAULT_RENDER, type RenderSettings } from '../render/render-settings';
 import { DEFAULT_VIEW, hexToRgb, Renderer, type ViewSettings } from '../render/renderer';
 import { MeshWorkers } from '../workers/mesh-client';
 import { PhysicsWorker } from '../workers/physics-client';
-import { ProgramWorker } from '../workers/program-client';
+import type { ProgramWorker } from '../workers/program-client';
 import { ActionRegistry } from './actions';
 import { type Asset, AssetLibrary, assetClip, indexedDbAssets, makeAsset } from './assets';
 import { ClipboardService, clipboardActions } from './clipboard-actions';
-import { clothVolume, settleCloth } from './cloth';
 import { visibleCursor } from './cursors';
 import { editorActions } from './default-actions';
 import { TabList } from './doc-tabs';
@@ -118,7 +117,6 @@ import {
 } from './programs';
 import { clampCentre, RADIAL_ITEMS, radialIndex, runRadialItem } from './radial';
 import { decodeReference, type Reference, referenceCorners } from './references';
-import { lightKey, materialRows, sceneGrid } from './render-scene';
 import {
   cameraOf,
   DEFAULT_SEQUENCE,
@@ -371,7 +369,7 @@ export class Editor {
   /** Ropes and cloth settle here, off the main thread. */
   readonly physics = new PhysicsWorker();
   /** Shape programs run here, stopped when they take too long (docs/programs.md). */
-  readonly programs = new ProgramWorker();
+  private programs: ProgramWorker | null = null;
   /** The program window: the object whose program is open, 'new' to choose a start, or null. */
   readonly programOpen = writable<VoxelObject | 'new' | null>(null);
   /** The last run of the open program: what it declared, logged and how it ended. */
@@ -1295,6 +1293,19 @@ export class Editor {
     return out;
   }
 
+  private renderCode: typeof import('./render-scene') | null = null;
+
+  /** The path tracer. Its code loads on first use: null then, and a frame follows. */
+  private tracerOf(renderer: Renderer): PathTracer | null {
+    if (!this.renderCode)
+      void import('./render-scene').then((code) => {
+        this.renderCode = code;
+        this.requestFrame();
+      });
+    const tracer = renderer.pathTracer();
+    return this.renderCode && tracer;
+  }
+
   /**
    * Brings the render grid and materials up to the document. Returns why the scene cannot be
    * rendered, or null. While editing (`eager` off, outside the render view) the grid catches
@@ -1317,6 +1328,7 @@ export class Editor {
     }
     this.renderStamp = stamp;
     this.renderGridAt = now;
+    const { sceneGrid, materialRows } = this.renderCode!;
     const grid = sceneGrid(this.doc);
     if (grid === 'empty' || grid === 'too-big') {
       this.renderProblem =
@@ -1344,7 +1356,7 @@ export class Editor {
   /** Starts a picture over when its camera or the light changed (not exposure and the like). */
   private follow(p: TracedPicture, camera: Camera, settings: RenderSettings): void {
     const cam = [...camera.viewProj].map((v) => v.toFixed(5)).join(',');
-    const light = lightKey(settings);
+    const light = this.renderCode!.lightKey(settings);
     if (cam === p.camera && light === p.light) return;
     p.tracer.restart(p.picture);
     p.camera = cam;
@@ -1356,8 +1368,7 @@ export class Editor {
    * camera or changed settings start the picture over, and samples are added until the target.
    */
   private renderFrame(renderer: Renderer, interval: number, now: number): void {
-    // Its code loads on first use; a frame follows when it is there.
-    const tracer = renderer.pathTracer();
+    const tracer = this.tracerOf(renderer);
     if (!tracer) return;
     const problem = this.syncRenderScene(tracer, now, true);
     if (problem) {
@@ -1501,7 +1512,7 @@ export class Editor {
     const c = renderer.canvas.getBoundingClientRect();
     const box = { x: r.left - c.left, y: r.top - c.top, width: r.width, height: r.height };
     if (box.width < 8 || box.height < 8) return;
-    const tracer = renderer.pathTracer();
+    const tracer = this.tracerOf(renderer);
     if (!tracer) return;
     const problem = this.syncRenderScene(tracer, now, false);
     if (problem) {
@@ -1696,7 +1707,7 @@ export class Editor {
     if (!b.job) {
       const shot = b.shots[b.index]!;
       if (shot.frame !== null && shot.frame !== this.animFrame.get()) this.goToFrame(shot.frame);
-      const tracer = renderer.pathTracer();
+      const tracer = this.tracerOf(renderer);
       if (!tracer) return;
       const problem = this.syncRenderScene(tracer, now, true);
       if (problem) {
@@ -1944,6 +1955,7 @@ export class Editor {
       return;
     }
     this.toast('The cloth is falling…');
+    const { clothVolume, settleCloth } = await import('./cloth');
     const sheet = await settleCloth(
       { box, margin, color: this.tools.settings.color },
       doc.scene,
@@ -1982,6 +1994,9 @@ export class Editor {
   private async runProgramSpec(spec: ProgramSpec): Promise<ProgramResult | null> {
     const build = ++this.programBuild;
     this.programStatus.update((s) => ({ ...s, running: true }));
+    const { ProgramWorker } = await import('../workers/program-client');
+    if (build !== this.programBuild) return null;
+    this.programs ??= new ProgramWorker();
     const result = await this.programs.run({
       source: spec.source,
       params: spec.params,
