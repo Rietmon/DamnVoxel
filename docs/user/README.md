@@ -9,14 +9,14 @@ Open **☰ → Examples…** — there are five ready scenes: an island, materia
 
 ## Chapters
 1. [Getting started](start.md) — the window, modes, camera, undo, saving.
-2. [Drawing and shaping](drawing.md) — brush, shapes, face, stamp, sculpt, fill, smooth shapes, curves, mirror.
+2. [Drawing and shaping](drawing.md) — brush, shapes, face, stamp, sculpt, fill, smooth shapes, curves, mirror, slices, ruler.
 3. [Selecting and moving](selection.md) — select, move, rotate, scale, sets.
-4. [Scene](scene.md) — objects, groups, layers, linked copies, booleans, library, references, ropes and cloth.
+4. [Scene](scene.md) — objects, groups, turning and pivots, layers, linked copies, booleans, library, references, ropes and cloth.
 5. [Color and materials](color.md) — the palette, ramps, painting with patterns, materials.
-6. [Animation](animation.md) — frames, keys, onion skin.
+6. [Animation](animation.md) — frames, keys, clips, onion skin.
 7. [Render](render.md) — light, materials, the render window, large frames, GIF and video, sprites.
 8. [Programs](programs.md) — shapes from code and nodes.
-9. [Files](files.md) — `.vox`, autosave, versions, recovery, mesh export, voxelization, pictures and slices.
+9. [Files](files.md) — `.vox`, autosave, versions, recovery, mesh export, printing in color, levels for engines, voxelization, pictures and slices.
 10. [Keys](keys.md).
 
 ## If something goes wrong

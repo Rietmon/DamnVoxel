@@ -24,7 +24,9 @@ This is the default layout. **☰ → Keys and mouse** changes any key, switches
 | Numpad 5 (Alt+5) | perspective / orthographic |
 | Ctrl+Numpad 5 (Alt+0) | isometric |
 | Shift+Z | shading: lit / flat / clay |
+| Shift+U | smooth surface |
 | Alt+S, Alt+↑ / Alt+↓ | slice, up / down |
+| Alt+T | three slices to draw on |
 
 ## Tools
 | Keys | What |
@@ -36,6 +38,7 @@ This is the default layout. **☰ → Keys and mouse** changes any key, switches
 | Shift+S | smooth shapes (SDF) |
 | J / Shift+J | curve / rope |
 | I, Shift+P, Shift+F | eyedropper, replace color, fill |
+| Shift+R | ruler |
 | [ ] , 1…9 | brush size |
 | Q / Shift+Q | brush shape / brush mode |
 | Alt+B | stamp from the selection |
@@ -60,6 +63,7 @@ This is the default layout. **☰ → Keys and mouse** changes any key, switches
 |---|---|
 | Shift+N | new object |
 | Ctrl+G / Ctrl+Shift+G | group / ungroup |
+| Q / E | turn by the step in the bar |
 | End | put on the ground |
 | Alt+D | linked copy |
 | . / , | neighbouring color of the ramp |
@@ -71,3 +75,6 @@ This is the default layout. **☰ → Keys and mouse** changes any key, switches
 | Alt+A | timeline |
 | Alt+/ | play / stop |
 | Alt+. / Alt+, | next / previous frame |
+| Click, Shift+click, drag over empty space | pick keys on the timeline |
+| Drag, Alt+drag | move / copy the picked keys |
+| Ctrl+D, Delete, Ctrl+A, ← / → | copy to this frame, delete, pick all, move by a frame (focus on the timeline) |

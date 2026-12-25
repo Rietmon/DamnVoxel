@@ -10,6 +10,8 @@
 | OBJ + MTL + PNG palette | yes (voxelize) | yes | like MagicaVoxel's export |
 | PLY | — | yes | colour in vertices |
 | STL | yes (voxelize) | yes | 3D printing |
+| 3MF | — | yes | 3D printing in colour |
+| `.voxlevel` (JSON) + GLB | — | yes | levels for game engines |
 | PNG | yes (picture → voxels, slice sheets) | yes (render, slices) | |
 
 ## `.vox`
@@ -51,10 +53,10 @@ Open a `.vox` and save it without edits — **the same content**: the same model
 - **Undocumented chunks.** `LAYR`, `rOBJ`, `rCAM` and `META` are described incompletely — their structure comes from real files, and their dictionaries are kept whole.
 - **`IMAP` is for the interface only.** A voxel index always points into `RGBA` directly (with the shift by 1); `IMAP` sets the palette display order and how `NOTE` notes attach. Getting the direction backwards is a classic parser bug.
 - **Dictionaries** (`DICT`) in `MATL`, `nTRN`, `rOBJ` and `rCAM` are kept whole, unknown keys included.
-- **Animation** (`core/animation.ts`, `io/vox-read.ts`, `io/vox-write.ts`): `nTRN` frames (`_f`, `_r`, `_t`) are the node's position keys, `nSHP` models with `_f` are the object's model keys. A frame shows the last key at or before it. On reading, the models of all frames of an object are shifted so their centers match the center of the shown model (that is how MagicaVoxel places a frame's model at `_t`) — one position works for every frame; on writing, each frame's model goes into a box with the same center, untouched ones as they were. Other frame keys are kept. The playback range is kept in the document but not yet written to `META`; a `META` read from a file is written back as it was.
+- **Animation** (`core/animation.ts`, `io/vox-read.ts`, `io/vox-write.ts`): `nTRN` frames (`_f`, `_r`, `_t`) are the node's position keys, `nSHP` models with `_f` are the object's model keys. A frame shows the last key at or before it. On reading, the models of all frames of an object are shifted so their centers match the center of the shown model (that is how MagicaVoxel places a frame's model at `_t`) — one position works for every frame; on writing, each frame's model goes into a box with the same center, untouched ones as they were. Other frame keys are kept. A `META` read from a file is written back as it was; our own timeline settings have a key of their own, see [Our own keys](#our-own-keys).
 - **Colour names and row notes.** A colour's name is written into its `MATL` under the `_name` key (MagicaVoxel leaves extra keys alone); notes for rows of 8 colours go into the `NOTE` chunk in its old place and are rewritten only when they change.
 - **`rCAM` cameras** are the document's slots 0–9. We read `_mode` (`pers`; `orth` and `iso` mean orthographic), `_focus` (a point, in file axes), `_angle` (tilt and turn in degrees), `_radius` and `_fov`, and also write `_frustum` = tan(fov/2). An untouched slot is written as its old chunk byte for byte, a changed one as the same dictionary with updated keys, a cleared one not at all. The order of angles and the zero of the turn follow MagicaVoxel's default camera (`30 45 0` — the same as ours) and have not yet been checked by hand in MagicaVoxel.
-- **We never write chunks of our own into `.vox`.** There is no guarantee MagicaVoxel would tolerate them. Everything of our own belongs in our own format (one exception: the program key below lives inside an `nTRN` dictionary, which MagicaVoxel keeps).
+- **We never write chunks of our own into `.vox`.** There is no guarantee MagicaVoxel would tolerate them. Everything of our own belongs in our own format or in extra keys of the `nTRN` dictionaries, see [Our own keys](#our-own-keys).
 
 ### Materials
 `core/materials.ts`: the type `_type` (`_diffuse`, `_metal`, `_glass`, `_emit`, `_blend`, `_media`, `_cloud`) and the parameters `_metal`, `_rough`, `_spec`, `_trans`, `_ior` (stored as the refractive index minus 1), `_emit`, `_flux` and `_d`; they are edited in the colour window, other `MATL` keys are kept. In PBR for export (`pbrOf`): metal → metallic, glass → transmission and IOR, glow → emissive with strength `_emit · 2^_flux`, matte → roughness 0.9.
@@ -75,12 +77,26 @@ Open a `.vox` and save it without edits — **the same content**: the same model
 - Dictionary strings are read as UTF-8; names in another encoding become UTF-8 after saving.
 - We write version 150.
 
+### Our own keys
+What `.vox` has no place for goes into extra keys of `nTRN` dictionaries. A file that does not need them gets none.
+
+| Key | Where | What |
+|---|---|---|
+| `_vx_program` | the object's node | its program, see [Programs](#programs) |
+| `_vx_place` | the node | the free turn and the pivot (`io/vox-place.ts`) |
+| `_vx_animation` | the root node | range, speed, looping, smoothness, ease and clips (`io/vox-motion.ts`) |
+
+- **Free turns.** `_r` and `_t` hold the nearest placement on the grid, and `_vx_place` says, frame by frame, how far the real one is from it, measured from the middle of the model — which is what a placement in the file means. So an object moved in MagicaVoxel keeps its turn, and one that was turned there takes the new turn alone: the rest is dropped when `_r` is not the one it was written with.
+- All three rely on MagicaVoxel keeping keys it does not know. For the root node (`_vx_animation`) this has not been checked by hand in MagicaVoxel.
+
 ### Beyond the `.vox` limits
 
 | What exceeds the limit | What the writer does | Loss |
 |---|---|---|
 | an object larger than 256 on any axis | cuts it into 256³ pieces and puts them in a group with the right offsets | none |
 | palette indices above 255 | each takes the nearest colour among 1…255 | yes |
+| a free turn | the nearest quarter turn for MagicaVoxel, the rest in `_vx_place` | none here; MagicaVoxel shows it unturned |
+| a smooth glide between keys | the keys only; “Bake” writes it frame by frame, free turns as models | none here; MagicaVoxel jumps from key to key |
 | editor settings (mirror and so on) | not written | yes |
 
 - The flattening changes only the written copy; the document stays as it was.
@@ -104,12 +120,37 @@ A file that cannot be read completely opens with whatever survived (`io/vox-salv
 ## Mesh export
 “Menu → Export mesh…” (Ctrl+E), `app/export.ts`.
 
-- **Mesh** (`core/export-mesh.ts`): only visible faces (the neighbour is empty), greedily merged into same-colour rectangles inside each 32³ chunk; no AO — it would get in the way of merging, and lighting is the importer's job. Linked copies are meshed once.
-- **Placement:** objects as they stand in the world (rotation and translation applied to the vertices), then the origin — the middle of the bottom, the center of the box or the scene origin; the voxel size in file units; the up axis Y or Z (a quarter turn around X, `(x, y, z) → (x, −z, y)`). glTF is always Y up — the specification says so.
+- **Mesh** (`core/export-mesh.ts`): only visible faces (the neighbour is empty), greedily merged into same-colour rectangles inside each 32³ chunk; no AO — it would get in the way of merging, and lighting is the importer's job. Every volume is meshed once, however many linked copies it has.
+- **Smooth surface** (`kernels/smooth.ts`): the same faces, one per voxel side, with their shared corners relaxed, see [rendering.md](rendering.md#smooth-surface).
+- **Placement:** the origin is the middle of the bottom, the centre of the box, the pivot of the object (several objects have none in common, so then the scene origin) or the scene origin; the voxel size in file units; the up axis Y or Z (a quarter turn around X, `(x, y, z) → (x, −z, y)`). glTF is always Y up — the specification says so. OBJ, PLY and STL have no scene: objects are written as they stand in the world.
 - **Files:** one for everything or one per object; the name follows the `{doc}`, `{object}`, `{n}` pattern (if the pattern has no object or number, a number is appended); several files download as one uncompressed ZIP (`formats/zip.ts`).
-- **glTF / GLB** (`formats/mesh-formats.ts`): a node and a mesh per object, a primitive per material. Materials come from MagicaVoxel through `pbrOf`: metalness, roughness, glass — `KHR_materials_transmission` and `KHR_materials_ior`, glow — `emissiveFactor` and `KHR_materials_emissive_strength`; identical materials are shared. Colour is `COLOR_0` in linear space or a 256×1 palette texture without filtering (then glow takes its colour from it too). `.gltf` keeps its data inside as base64.
+
+### glTF / GLB
+`app/gltf-scene.ts` builds the scene, `formats/mesh-formats.ts` writes it.
+
+- **Tree:** groups and objects are nodes, each standing on its pivot and turned about it, so an engine turns a part where the editor does. Linked copies with the same pivot share one mesh. A primitive per material.
+- **Animations:** every clip is one animation, and without clips the whole range is. A held key is `STEP`, a glide `LINEAR`. glTF interpolates evenly, so an eased glide is written as several points per pair of keys: close to the original, not equal to it.
+- **Model frames:** glTF has no frames of geometry, so each distinct model is a child node, and a `STEP` track on its scale shows one at a time (1 or 0).
+- **Materials** come from MagicaVoxel through `pbrOf`: metalness, roughness, glass — `KHR_materials_transmission` and `KHR_materials_ior`, glow — `emissiveFactor` and `KHR_materials_emissive_strength`; identical materials are shared. Medium and Cloud are matte: core glTF has nothing for light inside a body. Colour is `COLOR_0` in linear space or a 256×1 palette texture without filtering (then glow takes its colour from it too). `.gltf` keeps its data inside as base64.
+
+### OBJ and PLY
 - **OBJ:** with a texture — `.obj` + `.mtl` + a 256×1 PNG palette (as in MagicaVoxel; the PNG is written without a canvas, `formats/png.ts`), `vt` at the center of the colour's cell; with vertex colours — the `v x y z r g b` extension that Blender and MeshLab read. Shared vertices and normals are written once, faces are quads.
-- **PLY:** binary, four coloured vertices per face. **STL:** binary, two triangles per face, no colour.
+- **PLY:** binary, four coloured vertices per face.
+
+### STL and 3MF
+- **Closed** (`core/solid-mesh.ts`): greedy merging leaves corners of one rectangle in the middle of another's edge, and a slicer sees a crack there. `closedTriangles` splits every edge at every corner on it, so each piece of an edge has a face on both sides.
+- **STL:** binary, no colour, a triangle at a time. Voxels that touch only along an edge share it between four triangles: STL has no vertices to tell the two solids apart by.
+- **3MF** (`formats/threemf.ts`): a ZIP with one XML model. Every colour is a closed mesh of its own with a base material, and the model is an assembly of them: a slicer shows one object with parts. Here edges that four triangles share are split (`weldSolid`), so every part is a proper solid.
+- 3MF is in millimetres, Z up, from the corner of the plate. Objects on the grid become one solid, and where two overlap the later one wins; a freely turned object is a model of its own.
+- **Colour limit:** the two colours that differ least (OKLab) go together, the rarer one into the other, until as many are left as asked.
+
+### Level
+A ZIP: `<name>.voxlevel`, `models/*.glb`, `addons/damnvoxel_level/` (the Godot 4 importer, `formats/godot-addon.ts`) and a readme.
+
+- The map is JSON: `format` (`damnvoxel-level`), `version`, `name`, `up`, `models` (`name`, `file`) and `nodes` — a tree with `position`, `rotation` (a quaternion x, y, z, w), `scale` and, for an object, `model`, an index into `models`. Positions are in the parent's space, from pivot to pivot, in units of the voxel size.
+- A GLB stands on its pivot, unturned, and is written once for all copies with the same voxels, pivot and frames.
+- The map holds the places at the current frame; the movement of nodes is not in it. Model frames stay in each GLB.
+- The importer makes a scene of instances. It was written from Godot's documentation and has not yet been run in Godot.
 
 ## Voxelization
 “Menu → Voxelize mesh…”, or a model dropped onto the window (together with its files).
@@ -131,7 +172,7 @@ A file that cannot be read completely opens with whatever survived (`io/vox-salv
 - The new object goes where the camera looks, onto the floor, onto the current layer, as one undo step.
 
 ## Programs
-An object built by a program keeps it in its `nTRN` node under the `_vx_program` key (`io/vox-program.ts`): JSON with the code, the parameter values, the node graph and the world cell where the program starts. The file shifts the object's cells (MagicaVoxel centers models); after reading, this cell gives the shift, and the rebuild lands where the voxels were. An object that stops being a program loses the key. MagicaVoxel shows the voxels and keeps the unknown key.
+An object built by a program keeps it under the `_vx_program` key (`io/vox-program.ts`): JSON with the code, the parameter values, the node graph and the world cell where the program starts. The file shifts the object's cells (MagicaVoxel centers models); after reading, this cell gives the shift, and the rebuild lands where the voxels were. An object that stops being a program loses the key. MagicaVoxel shows the voxels and keeps the unknown key.
 
 ## DamnVoxel format (`.dvox`)
 

@@ -11,6 +11,14 @@ Two modes: the **viewport** (mesh rasterization, always on, on any phone) and **
 - Greedy meshing merges neighbouring faces into rectangles when they have the same colour and **the same AO value in all four corners** of every face. A face with different corners stays alone: otherwise interpolation over a large quad would smear the shading.
 - A quad is split along the diagonal whose ends differ less in AO, to avoid anisotropic artefacts. The flip is a cyclic shift of the vertices, so every quad shares one index pattern: (0, 1, 2), (0, 2, 3).
 
+### Smooth surface
+“View → Smooth surface” meshes a chunk with `kernels/smooth.ts` instead of the plain mesher. The voxels and the tools stay as they are; only the look changes, and tool previews stay cubes.
+
+- The faces are the same as for cubes. Every corner of a visible face is one shared vertex, and four times over it moves to the middle of its neighbours along the surface, never further than 0.45 of a voxel, or 0.15 into a part one voxel thick. Flat walls stay flat, steps become slopes, thin parts stay there and the surface stays closed.
+- What a vertex does depends only on cells at most 8 away, so the input is the chunk with a shell of 8 voxels, and neighbouring chunks agree on their shared vertices bit for bit: no seams. The other side of the coin: an edit re-meshes the neighbouring chunks too (in the background).
+- Every face keeps its colour, there is no merging and no AO; the normal comes from the vertex. The vertex is 8 bytes too, packed in its own way: x, y, z by 10 bits in 1/30 of a voxel, 16 bits of colour, the normal as an octahedron in 8 + 8.
+- The code and its buffers (several megabytes) load when the view is first turned on, in the workers as well.
+
 ### Vertex — 8 bytes
 
 | Word | Bits | What |
@@ -64,6 +72,7 @@ On phones the WebGL context can disappear (background, low memory). We handle `w
 ## View modes and helpers
 - **Shading:** “lit” — sky, ground, sun and AO; “flat” — palette colours as they are, without light, for working with colour; “clay” — every voxel in one warm light grey with light and AO, only the shape shows. The sun's direction (turn and height) and strength are in the view settings.
 - **Dim the others:** in Model mode the objects other than the edited one are drawn grey and dark — the context stays, the attention is on one.
+- **Freely turned objects** are drawn with their matrix: the mesh knows nothing of the turn. A slice meets such an object at a slant, so a cell is hidden when its middle is past the plane.
 - **Slice along an axis:** everything on one side of a chosen layer along the world X, Y or Z axis is hidden (above it by default; the side can be flipped). The slice happens **in meshing**, not by discarding pixels: hidden cells count as empty at the mesher's input, so faces along the slice line get built and the model looks solid, without holes. An object's orientation maps the world axis to one local axis, so in object space the slice is the half-space `sign · cell[axis] > limit` (`core/slice.ts`). An object is re-meshed only when its slice changed (the slice or the object moved). Voxel picking clips the volume bounds with the same half-space, and `sliceModifier` drops the operation's cells beyond the slice — the brush never touches what is invisible.
 - **Chunk borders 32³** of the edited object — thin lines; they show how the model lies on the memory and meshing chunks.
 
@@ -72,6 +81,7 @@ The silhouette outline (`render/outline.ts`): the models are drawn into an offsc
 
 ## Picking a voxel
 - The ray from the cursor runs on the CPU over the voxel grid with the DDA algorithm (Amanatides–Woo) in the object's local coordinates.
+- A freely turned object takes the ray into its own space, so the same walk works at any angle; distances stay in world units.
 - Object bounds are tested first, then chunk steps inside: empty chunks are skipped whole, inside a non-empty one the ray steps voxel by voxel.
 - The result: the object, the voxel, the face hit (normal), the distance.
 - If nothing is hit — the intersection with the construction plane.
@@ -89,8 +99,9 @@ The silhouette outline (`render/outline.ts`): the models are drawn into an offsc
 ## Path tracing
 Progressive path tracing in the spirit of MagicaVoxel's Render tab (`render/pathtracer.ts`, the Render mode in the mode switch).
 
-- The visible voxels of the scene are baked into one `R16UI` 3D texture of world cells with an empty layer around it (`app/render-scene.ts`); the limit is 64 million cells (128 MB). It is rebuilt when the document, the palette or the animation frame changes.
-- The fragment shader walks the ray over the grid with DDA: diffuse with direct sunlight (a shadow ray, softness from the sun's angular size) and a cosine bounce, metal (a mirror blurred by roughness), glass (Fresnel, refraction in and out, tint), glow; the sky is a zenith–horizon gradient with a sun disc; the ground is a plane under the lowest voxel. Russian roulette after two bounces; sample brightness is clamped against fireflies.
+- The visible voxels of the scene are baked into one `R16UI` 3D texture (`app/render-scene.ts`); the limit is 64 million cells (128 MB). Objects on the grid share one block of world cells. A freely turned one gets a block of its own with whole voxels, linked copies share theirs, and rays are turned into each block. Past 48 turned objects the rest are resampled into the shared block: every block costs a step on every ray. It is rebuilt when the document, the palette or the animation frame changes.
+- The fragment shader walks the ray over the grid with DDA: diffuse with direct sunlight (a shadow ray, softness from the sun's angular size) and a cosine bounce, metal (a mirror blurred by roughness), glass (Fresnel, refraction in and out, tint), glow; Medium and Cloud scatter light inside, see below; the sky is a zenith–horizon gradient with a sun disc; the ground is a plane under the lowest voxel. Russian roulette after two bounces; sample brightness is clamped against fireflies.
+- **Medium and Cloud:** the way to the next droplet is drawn from the density (`_d`), the light takes on the colour there and goes on in any direction; the sun reaches the droplet through what is left of the volume (`sunThrough`). A medium has a clear surface that reflects and refracts, a cloud has none. Scattering is not counted as a bounce. The viewport and glTF draw both as matte: this needs rays.
 - Samples add up in `RGBA16F` with additive blending (`EXT_color_buffer_float`); the display is the average, exposure, ACES, gamma. The number of passes per frame grows while frames are fast and drops when they are slow: the interface never freezes. Moving the camera or changing the light starts the picture over; exposure, bloom and denoising affect the display only.
 - Environment: instead of the sky gradient, an `.hdr` panorama (RGBE, `formats/hdr.ts`; equirectangular, `RGB16F` with linear filtering), its brightness is “sky brightness”. Fog is exponential absorption along the ray, lit with the fog colour.
 - Film: depth of field is a thin lens (radius and focus distance; a click on the model in the render sets the focus there), bloom blurs spots brighter than one with a Gaussian at half resolution on two axes and adds them, the tone curve is ACES or a plain clip, denoising is a 5×5 filter with step 2, weighted by brightness difference and distance, weakening with the sample count.

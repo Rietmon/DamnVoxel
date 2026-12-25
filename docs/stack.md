@@ -49,7 +49,7 @@ The only place these numbers live.
 | Frames while idle | 0 (rendering on request) |
 | Memory for a typical 256³ model | ≤ 100 MB |
 
-To keep the first launch within budget, everything not needed at once loads on first use through `import()`: windows (export, voxelization, pictures, versions, examples, keys), drop-down menus (View, Paint, Arrange, the palette library), the timeline, the render bar, the path tracer with frame saving (`render/tracing.ts`; until it loads, the Render view simply waits for a frame), mesh writers and readers, voxelization, GIF, ZIP, `.vox` recovery, `.hdr`. The settings of these features live in light modules (`*-settings.ts`), so windows and saved settings do not pull the code in. `pnpm size` checks the budget after a build.
+To keep the first launch within budget, everything not needed at once loads on first use through `import()`: windows (export, voxelization, pictures, versions, examples, keys), drop-down menus (View, Paint, Arrange, the palette library), the timeline, the render bar, the slices to draw on, the path tracer with frame saving (`render/tracing.ts`) and the scene for it (until they load, the Render view simply waits for a frame), the smooth surface, shape programs, cloth, mesh writers and readers, voxelization, GIF, ZIP, `.vox` recovery, `.hdr`. The settings of these features live in light modules (`*-settings.ts`), so windows and saved settings do not pull the code in. `pnpm size` checks the budget after a build.
 
 A “mid-range phone” is a mid-range Android device about three years old.
 

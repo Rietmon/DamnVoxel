@@ -12,7 +12,7 @@
 | `program` | an object from a program (docs/programs.md); `--object` rebuilds one with new code or parameters |
 | `render` | a PNG of one view or a sheet of several, drawn on the CPU |
 | `slice` | layers of an object as text, one symbol per voxel |
-| `export`, `import` | mesh export, and voxelizing a mesh into a new file |
+| `export`, `import` | mesh export (the extension is the format: `.glb`, `.gltf`, `.obj`, `.ply`, `.stl`, `.3mf`, `.zip` for a level), and voxelizing a mesh into a new file |
 
 `apply` and `program` take `--render shot.png`: one call edits, saves and shows the result, the loop an agent runs over and over.
 
@@ -31,8 +31,30 @@ Views: `iso` (front right), `iso-fl`, `iso-br`, `iso-bl`, `front` (from +Z), `ba
 ## Layout
 - `src/cli/` is its own layer (`scripts/check-layers.ts`): it may use `core`, `kernels`, `formats`, `io` and the app modules that need no browser (`app/programs.ts`, `app/export.ts`, `app/mesh-import.ts`). It imports nothing from Node: files and the console come in through `CliIo`, so the tests run whole commands against files in memory (`cli/cli.test.ts`).
 - `scripts/vox.ts` loads `cli/main.ts` through Vite (the sources use extensionless imports) and gives it the file system; paths count from where the command was typed.
+- `cli/mcp.ts` is the MCP server and `scripts/vox-mcp.ts` its process: standard input and output, files, the worker.
 - `cli/model.ts` opens and saves, finds objects and colours, builds programs; `cli/ops.ts` the steps; `cli/describe.ts` `info`, `palette` and `slice`; `cli/render.ts` the picture; `cli/help.ts` the manual.
+
+## MCP server
+`node scripts/vox-mcp.ts --root <folder>` offers the same commands as tools of the [Model Context Protocol](https://modelcontextprotocol.io/), for agents that call tools instead of a shell. A client starts it by itself:
+
+```json
+{
+  "mcpServers": {
+    "damnvoxel": {
+      "command": "node",
+      "args": ["/path/to/DamnVoxel/scripts/vox-mcp.ts", "--root", "/path/to/models"]
+    }
+  }
+}
+```
+
+- **Tools:** `vox_help`, `vox_new`, `vox_info`, `vox_palette`, `vox_apply`, `vox_program`, `vox_render`, `vox_slice`, `vox_export`, `vox_import`. Each becomes a command line and goes through `runCli`, so there is one behaviour and one manual. `vox_render` returns its picture in the answer, and so do `vox_apply` and `vox_program` when `view` is given.
+- **Protocol** (`cli/mcp.ts`): JSON-RPC 2.0, a message a line on standard input and output. The part that tools need is small, so it is written out here without a package. A mistake in a call comes back as the tool's answer with `isError`, for the agent to read and correct.
+- **Running** (`scripts/vox-mcp.ts`): tools run one at a time in a worker thread. A call that takes over a minute is stopped together with the worker, and the next one gets a new worker.
+- **Files:** tools read and write only inside `--root` (by default the folder the server was started in), links included.
+- **Trust:** the folder is a guard against mistakes, not a sandbox. `vox_program` runs JavaScript with the rights of the server's process, so give the server only to agents you would let run a script.
 
 ## Limits
 - `import` reads materials and vertex colours but not textures: decoding pictures needs the browser.
-- Steps work on objects and the palette; selection, animation frames, layers and cameras are kept as they are but not edited here.
+- Steps work on objects and the palette; selection, animation, layers and cameras are kept as they are but not edited here.
+- A freely turned object can be drawn into and moved, but a mirror needs the grid: `bake` it first.

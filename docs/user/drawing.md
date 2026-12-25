@@ -25,7 +25,11 @@ A Bézier curve becomes a voxel line of the thickness you want. A rope, chain or
 **Alt+B** makes a stamp from the selection (or the whole object); then it is placed with clicks, turned and flipped. A stamp can also come from the library.
 
 ## Sculpt (G)
-Grow, erode, smooth, bumps, flatten — for organic things: stones, ground, trees.
+For organic things: stones, ground, trees.
+- **Grow, erode, smooth, bumps, flatten.**
+- **Close gaps** fills cracks, holes and gaps narrower than the brush.
+- **Press flat** pushes what stands out into the layer where the stroke began; the colors on top stay.
+- **Texture** covers the surface with the [stamp](#stamp-shiftv), tile by tile: its bottom layer recolors the surface, the layers above stand out — bricks, planks, scales.
 
 ## Fill (Shift+F)
 Fill an area of one color, a cavity inside the model, or remove the voxels that cannot be seen from outside.
@@ -38,6 +42,17 @@ The eyedropper (**I**) picks a color; “Replace color” (**Shift+P**) changes 
 
 ## Slice
 **Alt+S** hides everything on one side of a layer — draw inside the model; **Alt+↑ / Alt+↓** move the slice. The brush does not touch what is hidden.
+
+## Three slices
+**Alt+T** (or **View → Three slices to draw on**) opens the layers from the top, the front and the right side by side. Draw in them like on paper; the wheel goes through the layers, the layer behind shows faintly.
+- **Aim** (or **Ctrl** and a press) moves the other two slices to the voxel under the pointer; colored frames show in 3D where the slices are.
+- **Shift** erases, **Alt** picks a color, **Ctrl** and the wheel zoom, the right button moves the sheet; on a touch screen — two fingers. On a phone there is one slice at a time, with tabs.
+
+## Ruler (Shift+R)
+Drag from voxel to voxel, or click both: the ruler shows the size along every axis, both ends counted, and the straight distance between their middles. It is in the Move family; **Esc** clears it.
+
+## Smooth view
+**Shift+U** (or **View → Smooth surface**) shows the model with a smooth surface instead of cubes. The voxels do not change and you draw as usual; [mesh export](files.md#mesh-export-ctrle) can write the same surface.
 
 ## Radial menu
 **`** (the key above Tab) or a long press on a phone — a ring of frequent commands under your finger.

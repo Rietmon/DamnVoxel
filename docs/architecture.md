@@ -13,15 +13,16 @@
 src/
   core/      document, scene, chunks, palette, selection, commands, history, tool logic
   kernels/   pure functions: meshing, programs, particle simulation
-  formats/   file formats on their own: .vox chunks, glTF, OBJ, PLY, STL, GIF, PNG, ZIP, .hdr,
-             palettes; takes nothing from the editor, MIT licence
+  formats/   file formats on their own: .vox chunks, glTF, OBJ, PLY, STL, 3MF, GIF, PNG, ZIP, .hdr,
+             palettes, the Godot importer; takes nothing from the editor, MIT licence
   io/        .vox into the editor's document and back: axes, scene, layers, cameras, programs
   workers/   worker entry points, the pool, the message protocol
   render/    WebGL2: shaders, chunk meshes, camera, gizmos, overlays, path tracer
   input/     Pointer Events, gestures, keyboard → tool events
   ui/        Svelte components
   app/       puts everything together: creates the document, renderer and input; gives the UI its state
-  cli/       the command line (docs/cli.md): steps, programs, CPU pictures over .vox files
+  cli/       the command line and the MCP server (docs/cli.md): steps, programs, CPU pictures over
+             .vox files
   main.ts    entry point: creates the app and mounts the UI
 ```
 
@@ -120,9 +121,12 @@ A piece floats only while the gesture lasts: release it and it lands. Arrows and
 
 ## Objects in the scene
 - A node's transform is relative to its group; the world transform comes from walking up to the root (`worldTransform`). Hiding and locking a group applies to everything inside.
-- Moving into another group (the tree, “Group”) keeps the node's place in the world: the new local transform is recomputed exactly, everything is integer.
+- Moving into another group (the tree, “Group”) keeps the node's place in the world: the new local transform is recomputed exactly: on the grid everything is integer, and only a free turn ([data-model.md](data-model.md#scene)) brings fractions.
 - Two modes. “Model”: tools edit the voxels of the active object. “Scene”: a click selects an object (Shift / Ctrl — add), dragging an object moves it over the floor, a double click opens it in “Model”; arrows, PageUp / PageDown and Q / E / H move, turn and flip the selection; Delete and Ctrl+J delete and duplicate objects, not voxels. Choosing a tool returns to “Model”.
-- The gizmo (Scene mode, Tab): arrows move along an axis by whole voxels, the center moves over the floor (from the side — over a vertical plane), rings turn by a quarter when dragged past 45°. Turns go around the center of the combined bounds of the selected objects. One gesture is one history step (`TransformCommand` merging). The gizmo is drawn over the model and never hides behind it; the grab area for a finger is wider than for a mouse.
+- The gizmo (Scene mode, Tab): arrows move along an axis by whole voxels, the center moves over the floor (from the side — over a vertical plane), rings turn by the step chosen in the bar (90°, 45°, 15°, 5° or 1°), and Q / E use the same step. A single node with a pivot of its own turns about it, anything else about the center of the combined bounds. One gesture is one history step (`TransformCommand` merging). The gizmo is drawn over the model and never hides behind it; the grab area for a finger is wider than for a mouse.
+
+## Slices to draw on
+Three flat views of the edited object (`app/slice-views.ts`, `ui/SliceView.svelte`): a layer along Y, Z and X through one shared point. They draw on a plain canvas from the volume, and a stroke is an ordinary transaction with the same modifiers as the brush (mirror, mask, colour lock), so undo, the 3D view and the other two slices follow by themselves.
 
 ## Clipboard
 - A copy holds the voxels of the selection (or the whole object) plus the colour of every palette index used. On paste an index is kept if the palette has the same colour under it, otherwise the nearest colour is taken: that way a copy travels between documents with different palettes.
@@ -134,6 +138,7 @@ A piece floats only while the gesture lasts: release it and it lands. Arrows and
 - A pool of `min(navigator.hardwareConcurrency - 1, 4)` workers, at least one.
 - A meshing job gets a chunk with a one-voxel shell from its 26 neighbours (for face culling and AO) and returns the mesh as a transferable `ArrayBuffer`.
 - Every chunk has a version number. A result for a stale version is dropped.
+- For the smooth surface ([rendering.md](rendering.md#smooth-surface)) the block has a shell of 8 voxels; its size tells the worker which mesher to use, and the worker loads that code on the first such job. Workers are ES modules for this.
 - Chunks under the brush during a stroke are meshed synchronously on the main thread — that is how the brush makes it into the frame. Small edits (up to 8 chunks) are meshed at once the same way: undoing a stroke shows instantly. The rest goes to the pool, chunks near the camera target first, at most two jobs per worker in flight.
 - The scheduler (`render/mesh-scheduler.ts`) knows nothing about GL and workers: meshes go to a receiver, jobs to an async mesher. So it is tested in Node. If the workers could not be created, everything is meshed on the main thread with a time budget per frame.
 - No `SharedArrayBuffer` until we hit a wall: it needs COOP/COEP headers, which not every static host lets you set.

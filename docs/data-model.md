@@ -28,8 +28,10 @@ A tree of nodes, like MagicaVoxel's scene graph:
 | `VoxelObject` | a sparse volume, transform, name, layer, hidden flag |
 | procedural object | a voxel object that also keeps its parameters (a rope, a program) and rebuilds its volume from them |
 
-- **Transform** — an integer translation and one of 48 orientations (quarter turns and reflections). It is exact on the voxel grid and matches a `.vox` transform one to one. Rotating by an arbitrary angle is an operation that resamples voxels, not a transform.
-- **Animation frames** — a node can have transform keys and volume changes by frame, as in `.vox`.
+- **Transform** — an integer translation and one of 48 orientations (quarter turns and reflections). It is exact on the voxel grid and matches a `.vox` transform one to one.
+- **Free turn** (`Transform.turn`, `core/turn.ts`) — an optional unit quaternion on top of the orientation; only with it may the translation be a fraction. The voxels stay whole: the object is drawn, picked and exported turned. A turn that comes out on the grid drops the quaternion (`settleTransform`), so everything that needs the grid asks one question, `isOnGrid`. What must write turned voxels into other voxels — booleans, merging, cloth, a baked turn — resamples them (`core/resample.ts`): each world cell takes the voxel its middle falls into.
+- **Pivot** (`core/pivot.ts`) — the point of its own space a node turns about, between animation keys too, and the origin of its node in an export. Without one of its own an object turns about the middle of its voxels, rounded as MagicaVoxel centres models. Moving a pivot changes nothing in the scene.
+- **Animation** (`core/animation.ts`) — a node can have keys by frame: placements, and for objects volumes. With `smooth`, the pivot goes straight between two placements and the turn takes the short way round (slerp); `ease` slows both ends. A glide without a turn keeps to whole voxels on whole frames, where it is edited; playback asks for fractions of a frame. A mirrored placement cannot turn into a plain one, so between those the node jumps on the key. A clip is a named range; the keys belong to the timeline, not to clips. Parts are rigid: no bones and no inverse kinematics, a group and its pivot do that work.
 - A procedural object becomes an ordinary one when its voxels are edited by hand: its parameters stop making sense.
 
 ### Layers

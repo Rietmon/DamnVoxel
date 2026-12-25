@@ -1,6 +1,6 @@
 # Render
 
-The **Render** mode computes the picture by ray tracing: soft shadows, reflections, glass, glow. The picture gets cleaner with every pass; the counter at the top shows the samples.
+The **Render** mode computes the picture by ray tracing: soft shadows, reflections, glass, glow, light inside wax and clouds. The picture gets cleaner with every pass; the counter at the top shows the samples.
 
 ![Materials in the render](img/render.png)
 

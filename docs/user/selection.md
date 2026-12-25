@@ -2,6 +2,7 @@
 
 ## Select
 - With a rectangle (**M**), a lasso (**K**), a box in space (**U**), the magic wand (**W**) — by volume, by face or by color (**Alt+W**).
+- The wand has a tolerance. **By face**, “Step” lets it climb steps up to that many voxels high: a staircase or a slope is one click. **By color**, “Tolerance” takes similar colors too; 0 is exactly the same color.
 - Shift — add, Alt — subtract.
 - **Ctrl+A** — all, **Ctrl+D** — none, **Ctrl+I** — invert, **Ctrl+]** / **Ctrl+[** — grow / shrink.
 - **Alt+C** — select the voxels of the colors chosen in the palette; the other way — “colors from the selection” in the palette.
